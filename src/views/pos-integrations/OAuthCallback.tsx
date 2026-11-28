@@ -1,8 +1,9 @@
 // Where a POS sends the merchant back after they approve access.
 //
 // One route for every provider, because the state parameter already says which
-// connection this is for — a per-provider route would mean registering a new
-// redirect URL with each provider for no gain.
+// connection this is for. The exception is Square, which allows one production
+// redirect URL and has /integrations/square/callback registered: that route
+// renders this page too, with `provider="square"` (see oauthRedirect.ts).
 //
 // The page does exactly one thing: hand the code and state to the backend,
 // which does the token exchange server-side. The browser never sees a token.
@@ -25,7 +26,8 @@ import { PROVIDER_LABELS } from 'api/posIntegrations.api';
 import { useCompleteOAuth } from './hooks/usePosIntegrations';
 import { RECONNECT_STATE } from './resumeRoutes';
 
-export default function PosOAuthCallback() {
+/** `provider` is set by a provider's own callback route; the shared route reads it from the query. */
+export default function PosOAuthCallback({ provider: routeProvider }: { provider?: Provider }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const complete = useCompleteOAuth();
@@ -40,7 +42,7 @@ export default function PosOAuthCallback() {
   const code = params.get('code');
   const state = params.get('state');
   const declined = params.get('error');
-  const provider = (params.get('provider') as Provider) ?? 'square';
+  const provider = routeProvider ?? (params.get('provider') as Provider) ?? 'square';
   const connectionId = params.get('connection');
   const status = params.get('status');
   const label = PROVIDER_LABELS[provider] ?? 'your point of sale';

@@ -115,10 +115,10 @@ const findByAriaLabel = (node: ReactNode, label: string): ReactElement<{ onClick
 };
 
 describe('POS provider cards on the integrations catalog', () => {
-  const posConnection = (provider: 'lightspeed' | 'shopify', status: PosConnection['status']) =>
+  const posConnection = (provider: 'lightspeed' | 'shopify' | 'square', status: PosConnection['status']) =>
     ({ id: `conn-${provider}`, provider, status, latest_run: null }) as PosConnection;
 
-  const clickCard = async (connections: PosConnection[], label: string) => {
+  const clickCard = async (connections: PosConnection[], label: string, legacySquare?: { connected: boolean; token_valid?: boolean }) => {
     const storage = {
       getItem: () => null,
       setItem: () => undefined,
@@ -128,7 +128,7 @@ describe('POS provider cards on the integrations catalog', () => {
     vi.stubGlobal('sessionStorage', storage);
     vi.stubGlobal('localStorage', storage);
     const { createIntegrationCatalog, IntegrationCatalogGrid, posCatalogOverrides } = await import('./index');
-    const { statusById, routeById } = posCatalogOverrides?.(connections) ?? { statusById: {}, routeById: {} };
+    const { statusById, routeById } = posCatalogOverrides?.(connections, legacySquare) ?? { statusById: {}, routeById: {} };
     const onNavigate = vi.fn();
     const tree = IntegrationCatalogGrid({ items: createIntegrationCatalog(), statusById, routeById, canManage: true, onNavigate });
     const button = findByAriaLabel(tree, label);
@@ -163,6 +163,43 @@ describe('POS provider cards on the integrations catalog', () => {
   it('opens the connection page when a POS connection needs reconnecting', async () => {
     expect(await clickCard([posConnection('shopify', 'needs_reauth')], 'Manage Shopify')).toBe(
       '/integrations/pos/connections/conn-shopify'
+    );
+  });
+
+  it('opens the POS wizard from a Square card with nothing connected, never the legacy page', async () => {
+    expect(await clickCard([], 'Connect Square')).toBe('/integrations/pos/connect/square');
+    expect(await clickCard([], 'Connect Square', { connected: false })).toBe('/integrations/pos/connect/square');
+    expect(await clickCard([posConnection('square', 'disconnected')], 'Connect Square')).toBe('/integrations/pos/connect/square');
+  });
+
+  it('resumes the wizard from a Square card whose POS connection is still finishing sign-in', async () => {
+    expect(await clickCard([posConnection('square', 'connecting')], 'Connect Square')).toBe('/integrations/pos/connect/square');
+  });
+
+  it('opens the connection page from a connected Square card, like Lightspeed', async () => {
+    expect(await clickCard([posConnection('square', 'active')], 'Manage Square')).toBe('/integrations/pos/connections/conn-square');
+  });
+
+  it('marks a Square POS connection that is not active as needs attention, still managed on its connection page', async () => {
+    const { posCatalogOverrides } = await import('./index');
+    for (const status of ['needs_reauth', 'needs_attention'] as const) {
+      const { statusById, routeById } = posCatalogOverrides([posConnection('square', status)]);
+      expect(statusById.square).toBe('needs_attention');
+      expect(routeById.square).toBe('/integrations/pos/connections/conn-square');
+    }
+    expect(posCatalogOverrides([posConnection('square', 'active')]).statusById.square).toBe('connected');
+  });
+
+  it('keeps Manage on the legacy page only for a company with a legacy Square connection and no POS one', async () => {
+    expect(await clickCard([], 'Manage Square', { connected: true, token_valid: true })).toBe('/integrations/square');
+    expect(await clickCard([posConnection('square', 'connecting')], 'Manage Square', { connected: true })).toBe('/integrations/square');
+    const { posCatalogOverrides } = await import('./index');
+    expect(posCatalogOverrides([], { connected: true, token_valid: false }).statusById.square).toBe('needs_attention');
+  });
+
+  it('sends a company with both connections to the POS connection page', async () => {
+    expect(await clickCard([posConnection('square', 'active')], 'Manage Square', { connected: true })).toBe(
+      '/integrations/pos/connections/conn-square'
     );
   });
 });

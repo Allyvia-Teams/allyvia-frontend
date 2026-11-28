@@ -326,7 +326,19 @@ export interface GlobalSyncSources {
   now?: Date;
 }
 
-/** Every integration's first-import state, shown or not: QuickBooks, Square, POS, then the bank. */
+/**
+ * Whether Square is connected through the POS connector, past sign-in. Then
+ * the POS connection's initial run is Square's first import, and the legacy
+ * import job never shows: one company never lists Square twice.
+ */
+export const hasSquarePosConnection = (connections: PosConnection[] | null | undefined): boolean =>
+  (connections ?? []).some((c) => c.provider === 'square' && c.status !== 'disconnected' && c.status !== 'connecting');
+
+/**
+ * Every integration's first-import state, shown or not: QuickBooks, Square, POS,
+ * then the bank. Square appears once: as its POS connection when it has one
+ * (the POS rules, `kind === 'initial'`), otherwise as the legacy import job.
+ */
 export const globalSync = ({
   qbImportJob,
   qbConnected = false,
@@ -339,7 +351,7 @@ export const globalSync = ({
 }: GlobalSyncSources): IntegrationSync[] =>
   [
     importJobSync('quickbooks', qbImportJob, qbConnected),
-    importJobSync('square', squareImportJob, squareConnected),
+    hasSquarePosConnection(posConnections) ? null : importJobSync('square', squareImportJob, squareConnected),
     ...(posConnections ?? []).map(posSync),
     bankSync(bankSource, connectedAt, now)
   ].filter((item): item is IntegrationSync => item !== null);

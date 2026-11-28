@@ -12,7 +12,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
   approveRun,
-  authorizeConnection,
   cancelRun,
   completeOAuth,
   confirmMapping,
@@ -46,6 +45,7 @@ import type {
 import { dispatch } from 'store';
 import { openSnackbar } from 'store/slices/snackbar';
 
+import { authorizeFor } from '../authorize';
 import { isRunActive } from '../syncStatus';
 
 // Defined with the other pure status rules so they test without a DOM; still
@@ -239,16 +239,13 @@ export function useSetShopDomain(id: string) {
   });
 }
 
-/** Where a provider sends the merchant back. One route serves every provider. */
-export const OAUTH_REDIRECT_PATH = '/integrations/pos/callback';
+// Where a provider sends the merchant back: the shared route, or the one a
+// provider has registered instead (Square). See ../oauthRedirect.
+export { OAUTH_REDIRECT_PATH, oauthRedirectPath, oauthRedirectUri } from '../oauthRedirect';
 
-export function oauthRedirectUri() {
-  return `${window.location.origin}${OAUTH_REDIRECT_PATH}`;
-}
-
-export function useAuthorize(id: string) {
+export function useAuthorize(id: string, provider: Provider | undefined) {
   return useMutation({
-    mutationFn: () => authorizeConnection(id, oauthRedirectUri()),
+    mutationFn: () => authorizeFor(id, provider),
     onError: (error) => snack(errorMessage(error, 'Could not start the connection.'), 'error')
   });
 }

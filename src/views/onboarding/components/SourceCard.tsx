@@ -12,12 +12,14 @@ import Typography from '@mui/material/Typography';
 import { IconTrash } from '@tabler/icons-react';
 
 // ChipState pattern lifted from ui-component/settings/Integrations.tsx.
-export type ChipState = 'connected' | 'disconnected' | 'coming-soon' | 'loading' | 'unknown';
+export type ChipState = 'connected' | 'needs-attention' | 'disconnected' | 'coming-soon' | 'loading' | 'unknown';
 
 const chipFor = (state: ChipState) => {
   switch (state) {
     case 'connected':
       return <Chip size="small" label="Connected" color="success" variant="outlined" />;
+    case 'needs-attention':
+      return <Chip size="small" label="Needs attention" color="warning" variant="outlined" />;
     case 'disconnected':
       return <Chip size="small" label="Not connected" variant="outlined" />;
     case 'coming-soon':

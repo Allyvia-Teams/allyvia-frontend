@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 
 import Alert from '@mui/material/Alert';
 import AlertTitle from '@mui/material/AlertTitle';
@@ -31,6 +32,10 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 
 import MainCard from 'ui-component/cards/MainCard';
+import squareApi from 'api/square';
+import { useSelector } from 'store';
+import { LEGACY_SQUARE_COPY } from 'views/integrations/legacySquareCopy';
+import { hasLegacySquare, LEGACY_SQUARE_ROUTE, legacySquareStatusKey } from 'views/integrations/squareEntry';
 import { ENTITY_LABELS } from 'api/posIntegrations.api';
 import DailyPullPanel from './components/DailyPullPanel';
 import LocationMappingStep from './components/LocationMappingStep';
@@ -39,12 +44,13 @@ import {
   snack,
   useConnection,
   useDisconnect,
+  useProviders,
   useRuns,
   useSyncPolling,
   useUpdateConnection
 } from './hooks/usePosIntegrations';
 import { RECONNECT_STATE } from './resumeRoutes';
-import { disconnectView, finalPullError, merchantImports, shouldPollSync } from './syncStatus';
+import { disconnectView, finalPullError, merchantImports, oneTimeHint, shouldPollSync, supportsOngoingSync } from './syncStatus';
 
 const RUN_STATUS_LABELS: Record<string, string> = {
   pending: 'Queued',
@@ -65,6 +71,15 @@ export default function ConnectionSettings() {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const { data: connection, isLoading } = useConnection(connectionId);
+  const { data: providerCards } = useProviders();
+  // A Square connection beside a legacy one: both write the same sales.
+  const companyId = useSelector((state) => state.auth.currentRole?.company_id) ?? null;
+  const legacySquare = useQuery({
+    queryKey: legacySquareStatusKey(companyId),
+    queryFn: () => squareApi.getConnectionStatus(companyId as string),
+    enabled: connection?.provider === 'square' && connection.status !== 'disconnected' && !!companyId,
+    retry: false
+  });
   // Webhook deltas and incremental polls are runs too, and on a syncing store
   // they fill the newest 50; the table is the merchant's own imports.
   const { data: runs } = useRuns(connectionId, { kind: 'initial' });
@@ -116,7 +131,9 @@ export default function ConnectionSettings() {
   }
 
   const drift = connection.latest_drift;
-  const supportsOngoing = connection.provider !== 'csv';
+  const providerSupportsOngoing = providerCards?.find((card) => card.provider === connection.provider)?.supports_ongoing_sync;
+  const supportsOngoing = supportsOngoingSync(connection.provider, providerSupportsOngoing);
+  const staleHint = oneTimeHint(connection, providerSupportsOngoing);
   const refusedTopics = Object.keys(connection.webhooks?.errors ?? {});
   const hasLocations = Object.keys(connection.locations ?? {}).length > 0;
   const isConnected = connection.status !== 'disconnected';
@@ -124,6 +141,18 @@ export default function ConnectionSettings() {
   return (
     <MainCard title={connection.provider_label}>
       <Stack spacing={3}>
+        {connection.provider === 'square' && isConnected && hasLegacySquare(legacySquare.data) && (
+          <Alert
+            severity="warning"
+            action={
+              <Button size="small" color="inherit" onClick={() => navigate(LEGACY_SQUARE_ROUTE)}>
+                {LEGACY_SQUARE_COPY.wizardBlockedAction}
+              </Button>
+            }
+          >
+            {LEGACY_SQUARE_COPY.posAlsoLegacy}
+          </Alert>
+        )}
         {connection.status === 'needs_reauth' && (
           <Alert
             severity="error"
@@ -205,7 +234,7 @@ export default function ConnectionSettings() {
               </Typography>
               <Typography variant="body2" color="text.secondary">
                 {connection.mode === 'ongoing' ? 'Keeping in sync' : 'One-time import'}
-                {!supportsOngoing && ' — a spreadsheet is a snapshot, so there is nothing to keep in sync.'}
+                {connection.provider === 'csv' && ': a spreadsheet is a snapshot, so there is nothing to keep in sync.'}
               </Typography>
             </Stack>
             {supportsOngoing && connection.status === 'active' && (
@@ -226,6 +255,11 @@ export default function ConnectionSettings() {
                   </Stack>
                 }
               />
+            )}
+            {staleHint && (
+              <Typography variant="body2" color="warning.main">
+                {staleHint}
+              </Typography>
             )}
             <Stack direction="row" spacing={1} alignItems="center">
               <Typography variant="body2" sx={{ minWidth: 140 }}>

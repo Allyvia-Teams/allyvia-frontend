@@ -10,8 +10,9 @@
 // into. The backend refuses to start a Shopify import with an open location
 // undecided, so the wizard asks before offering the button.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -33,6 +34,10 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
 import MainCard from 'ui-component/cards/MainCard';
+import squareApi from 'api/square';
+import { useSelector } from 'store';
+import { LEGACY_SQUARE_COPY } from 'views/integrations/legacySquareCopy';
+import { LEGACY_SQUARE_ROUTE, legacySquareStatusKey, squareWizardBlocked } from 'views/integrations/squareEntry';
 import type { ConnectionLocations, ConnectionMode, CsvEntity, DateOrder, Provider } from 'api/posIntegrations.api';
 import { ENTITY_LABELS, PROVIDER_LABELS } from 'api/posIntegrations.api';
 import FileUploadStep from './components/FileUploadStep';
@@ -40,12 +45,13 @@ import LocationMappingStep from './components/LocationMappingStep';
 import MappingReviewTable from './components/MappingReviewTable';
 import { isValidShopDomain, normalizeShopDomain, pendingShopDomain, PROVIDER_FIELDS } from './providerFields';
 import { findLiveConnection, isReconnecting, wizardResumeRoute } from './resumeRoutes';
-import { defaultConnectMode } from './syncStatus';
+import { defaultConnectMode, wizardStartMode } from './syncStatus';
 import {
   useAuthorize,
   useConfirmMapping,
   useConnection,
   useConnections,
+  useProviders,
   useCreateConnection,
   useMapping,
   useSetShopDomain,
@@ -65,9 +71,18 @@ export default function ConnectWizard() {
   const reconnecting = isReconnecting(useLocation().state);
 
   const [step, setStep] = useState(0);
-  // Shopify starts on keep in sync: the daily pull that carries a merchant from
-  // the first import to switching Shopify off only runs for ongoing connections.
-  const [mode, setMode] = useState<ConnectionMode>(defaultConnectMode(provider));
+  // Every provider that can keep in sync starts on it: the nightly pull only
+  // runs for ongoing connections, for every provider, not only Shopify, so a
+  // one-time connection imports once and then goes stale. A resumed
+  // connection keeps its saved mode (see the effect below).
+  const [mode, setModeState] = useState<ConnectionMode>(defaultConnectMode(provider));
+  // Set once the merchant picks a mode or a connection is resumed, so the
+  // providers list arriving late never overrides either.
+  const modeSettled = useRef(false);
+  const setMode = useCallback((next: ConnectionMode) => {
+    modeSettled.current = true;
+    setModeState(next);
+  }, []);
   const [connectionId, setConnectionId] = useState<string | null>(null);
   const [pending, setPending] = useState<Partial<Record<CsvEntity, File>>>({});
   const [entityTab, setEntityTab] = useState(0);
@@ -86,10 +101,28 @@ export default function ConnectWizard() {
   const STEPS = isOauth ? OAUTH_STEPS : CSV_STEPS;
 
   const { data: connections } = useConnections();
+  const { data: providerCards } = useProviders();
+  const supportsOngoing = providerCards?.find((card) => card.provider === provider)?.supports_ongoing_sync;
+  // The server's supports_ongoing_sync, once loaded, decides a new connection's default.
+  useEffect(() => {
+    if (!modeSettled.current) setModeState(defaultConnectMode(provider, supportsOngoing));
+  }, [provider, supportsOngoing]);
+  // Square only: a company still on the legacy Square integration must
+  // disconnect it first, or both would write the same sales.
+  const companyId = useSelector((state) => state.auth.currentRole?.company_id) ?? null;
+  const legacySquare = useQuery({
+    queryKey: legacySquareStatusKey(companyId),
+    queryFn: () => squareApi.getConnectionStatus(companyId as string),
+    enabled: provider === 'square' && !!companyId,
+    retry: false
+  });
+  const legacyBlocked = squareWizardBlocked(provider, connections, legacySquare.data);
+  // Not knowing yet is not a yes: hold Continue until the legacy status is in.
+  const legacyPending = provider === 'square' && legacySquare.isLoading;
   const createConnection = useCreateConnection();
   const { data: connection } = useConnection(connectionId ?? undefined);
   const uploadFiles = useUploadFiles(connectionId ?? '');
-  const authorize = useAuthorize(connectionId ?? '');
+  const authorize = useAuthorize(connectionId ?? '', provider);
   const setShopDomainOnConnection = useSetShopDomain(connectionId ?? '');
   const { data: mapping, isLoading: mappingLoading } = useMapping(connectionId ?? undefined, step >= 2);
   const confirmMapping = useConfirmMapping(connectionId ?? '');
@@ -110,10 +143,10 @@ export default function ConnectWizard() {
         return;
       }
       setConnectionId(existing.id);
-      setMode(existing.mode);
+      setMode(wizardStartMode(provider, existing, supportsOngoing));
       if (existing.shop_domain) setShopDomain(existing.shop_domain);
     }
-  }, [connections, connectionId, provider, reconnecting, navigate]);
+  }, [connections, connectionId, provider, reconnecting, navigate, setMode, supportsOngoing]);
 
   // Coming back from the provider's consent screen: the connection is already
   // authorized, so skip straight to the locations step rather than making the
@@ -228,6 +261,19 @@ export default function ConnectWizard() {
 
         <Divider />
 
+        {legacyBlocked && (
+          <Alert
+            severity="warning"
+            action={
+              <Button color="inherit" size="small" onClick={() => navigate(LEGACY_SQUARE_ROUTE)}>
+                {LEGACY_SQUARE_COPY.wizardBlockedAction}
+              </Button>
+            }
+          >
+            {LEGACY_SQUARE_COPY.wizardBlocked}
+          </Alert>
+        )}
+
         {step === 0 && (
           <Stack spacing={2}>
             <Typography variant="body2" color="text.secondary">
@@ -261,7 +307,9 @@ export default function ConnectWizard() {
               <Button
                 variant="contained"
                 onClick={handleStart}
-                disabled={createConnection.isPending || setShopDomainOnConnection.isPending || !shopDomainReady}
+                disabled={
+                  createConnection.isPending || setShopDomainOnConnection.isPending || !shopDomainReady || legacyBlocked || legacyPending
+                }
               >
                 Continue
               </Button>
@@ -276,7 +324,7 @@ export default function ConnectWizard() {
               system — we only read your customers, catalogue, stock and sales history.
             </Typography>
             <Box>
-              <Button variant="contained" onClick={handleSignIn} disabled={authorize.isPending}>
+              <Button variant="contained" onClick={handleSignIn} disabled={authorize.isPending || legacyBlocked || legacyPending}>
                 {authorize.isPending ? 'Opening…' : `Sign in to ${providerLabel}`}
               </Button>
             </Box>
