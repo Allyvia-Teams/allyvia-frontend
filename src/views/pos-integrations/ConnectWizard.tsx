@@ -10,7 +10,7 @@
 // into. The backend refuses to start a Shopify import with an open location
 // undecided, so the wizard asks before offering the button.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 
@@ -45,12 +45,13 @@ import LocationMappingStep from './components/LocationMappingStep';
 import MappingReviewTable from './components/MappingReviewTable';
 import { isValidShopDomain, normalizeShopDomain, pendingShopDomain, PROVIDER_FIELDS } from './providerFields';
 import { findLiveConnection, isReconnecting, wizardResumeRoute } from './resumeRoutes';
-import { defaultConnectMode } from './syncStatus';
+import { defaultConnectMode, wizardStartMode } from './syncStatus';
 import {
   useAuthorize,
   useConfirmMapping,
   useConnection,
   useConnections,
+  useProviders,
   useCreateConnection,
   useMapping,
   useSetShopDomain,
@@ -70,9 +71,18 @@ export default function ConnectWizard() {
   const reconnecting = isReconnecting(useLocation().state);
 
   const [step, setStep] = useState(0);
-  // Shopify starts on keep in sync: the daily pull that carries a merchant from
-  // the first import to switching Shopify off only runs for ongoing connections.
-  const [mode, setMode] = useState<ConnectionMode>(defaultConnectMode(provider));
+  // Every provider that can keep in sync starts on it: the nightly pull only
+  // runs for ongoing connections, for every provider, not only Shopify, so a
+  // one-time connection imports once and then goes stale. A resumed
+  // connection keeps its saved mode (see the effect below).
+  const [mode, setModeState] = useState<ConnectionMode>(defaultConnectMode(provider));
+  // Set once the merchant picks a mode or a connection is resumed, so the
+  // providers list arriving late never overrides either.
+  const modeSettled = useRef(false);
+  const setMode = useCallback((next: ConnectionMode) => {
+    modeSettled.current = true;
+    setModeState(next);
+  }, []);
   const [connectionId, setConnectionId] = useState<string | null>(null);
   const [pending, setPending] = useState<Partial<Record<CsvEntity, File>>>({});
   const [entityTab, setEntityTab] = useState(0);
@@ -91,6 +101,12 @@ export default function ConnectWizard() {
   const STEPS = isOauth ? OAUTH_STEPS : CSV_STEPS;
 
   const { data: connections } = useConnections();
+  const { data: providerCards } = useProviders();
+  const supportsOngoing = providerCards?.find((card) => card.provider === provider)?.supports_ongoing_sync;
+  // The server's supports_ongoing_sync, once loaded, decides a new connection's default.
+  useEffect(() => {
+    if (!modeSettled.current) setModeState(defaultConnectMode(provider, supportsOngoing));
+  }, [provider, supportsOngoing]);
   // Square only: a company still on the legacy Square integration must
   // disconnect it first, or both would write the same sales.
   const companyId = useSelector((state) => state.auth.currentRole?.company_id) ?? null;
@@ -127,10 +143,10 @@ export default function ConnectWizard() {
         return;
       }
       setConnectionId(existing.id);
-      setMode(existing.mode);
+      setMode(wizardStartMode(provider, existing, supportsOngoing));
       if (existing.shop_domain) setShopDomain(existing.shop_domain);
     }
-  }, [connections, connectionId, provider, reconnecting, navigate]);
+  }, [connections, connectionId, provider, reconnecting, navigate, setMode, supportsOngoing]);
 
   // Coming back from the provider's consent screen: the connection is already
   // authorized, so skip straight to the locations step rather than making the

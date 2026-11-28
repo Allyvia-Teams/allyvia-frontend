@@ -134,9 +134,50 @@ const asSentence = (text: string): string => {
 };
 
 /**
- * The mode the connect wizard starts on. Shopify starts on keep in sync: the
- * daily pull that carries a merchant from the first import to switching
- * Shopify off only runs for ongoing connections. Everything else keeps the
- * one-time default.
+ * Connectors that keep a store in sync (backend `supports_ongoing_sync`), for
+ * when the providers list has not loaded. The server's answer wins once it has.
  */
-export const defaultConnectMode = (provider: Provider | undefined): ConnectionMode => (provider === 'shopify' ? 'ongoing' : 'one_time');
+export const ONGOING_SYNC_PROVIDERS: readonly Provider[] = ['shopify', 'lightspeed', 'square'];
+
+/**
+ * Whether a provider can keep in sync: the providers endpoint's
+ * `supports_ongoing_sync` when known, otherwise ONGOING_SYNC_PROVIDERS. A
+ * spreadsheet never can.
+ */
+export const supportsOngoingSync = (provider: Provider | undefined, supports?: boolean | null): boolean => {
+  if (!provider || provider === 'csv') return false;
+  if (typeof supports === 'boolean') return supports;
+  return ONGOING_SYNC_PROVIDERS.includes(provider);
+};
+
+/**
+ * The mode the connect wizard starts on: keep in sync for every provider that
+ * supports it, because the nightly pull only runs for ongoing connections. A
+ * one-time connection imports once and then goes stale. CSV, and any provider
+ * that cannot keep in sync, start on one-time.
+ */
+export const defaultConnectMode = (provider: Provider | undefined, supports?: boolean | null): ConnectionMode =>
+  supportsOngoingSync(provider, supports) ? 'ongoing' : 'one_time';
+
+/**
+ * The wizard's mode: a connection it resumes keeps the mode it was saved with;
+ * a new one starts on defaultConnectMode.
+ */
+export const wizardStartMode = (
+  provider: Provider | undefined,
+  existing: Pick<PosConnection, 'mode'> | null | undefined,
+  supports?: boolean | null
+): ConnectionMode => existing?.mode ?? defaultConnectMode(provider, supports);
+
+export const ONE_TIME_HINT =
+  'This connection imported once and is not updating. Turn on Keep in sync to pull new sales and stock every night.';
+
+/**
+ * The line under the connection page's mode switch for a one-time connection
+ * that could keep in sync, or null. Only while the switch is on screen
+ * (an active connection), since the line tells the merchant to use it.
+ */
+export const oneTimeHint = (connection: Pick<PosConnection, 'mode' | 'status' | 'provider'>, supports?: boolean | null): string | null =>
+  connection.mode === 'one_time' && connection.status === 'active' && supportsOngoingSync(connection.provider, supports)
+    ? ONE_TIME_HINT
+    : null;

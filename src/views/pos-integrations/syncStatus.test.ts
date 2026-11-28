@@ -4,6 +4,9 @@ import type { ConnectionSync, MigrationRunSummary, PosConnection } from 'api/pos
 import {
   committedSummary,
   defaultConnectMode,
+  oneTimeHint,
+  ONE_TIME_HINT,
+  wizardStartMode,
   disconnectView,
   finalPullError,
   lastPullDetail,
@@ -167,11 +170,53 @@ describe('disconnectView and finalPullError', () => {
 });
 
 describe('defaultConnectMode', () => {
-  it('starts Shopify on keep in sync and everything else on one-time', () => {
+  it('starts every provider that can keep in sync on keep in sync, and CSV on one-time', () => {
     expect(defaultConnectMode('shopify')).toBe('ongoing');
-    expect(defaultConnectMode('square')).toBe('one_time');
+    expect(defaultConnectMode('square')).toBe('ongoing');
+    expect(defaultConnectMode('lightspeed')).toBe('ongoing');
     expect(defaultConnectMode('csv')).toBe('one_time');
     expect(defaultConnectMode(undefined)).toBe('one_time');
+  });
+
+  it('follows the providers endpoint once it is loaded', () => {
+    expect(defaultConnectMode('clover')).toBe('one_time');
+    expect(defaultConnectMode('clover', true)).toBe('ongoing');
+    expect(defaultConnectMode('square', false)).toBe('one_time');
+    // A spreadsheet is a snapshot whatever the server says.
+    expect(defaultConnectMode('csv', true)).toBe('one_time');
+  });
+});
+
+describe('wizardStartMode', () => {
+  it('keeps a resumed connection on the mode it was saved with', () => {
+    expect(wizardStartMode('square', { mode: 'one_time' })).toBe('one_time');
+    expect(wizardStartMode('lightspeed', { mode: 'one_time' }, true)).toBe('one_time');
+    expect(wizardStartMode('csv', { mode: 'one_time' })).toBe('one_time');
+  });
+
+  it('starts a new connection on the default', () => {
+    expect(wizardStartMode('square', null)).toBe('ongoing');
+    expect(wizardStartMode('csv', undefined)).toBe('one_time');
+  });
+});
+
+describe('oneTimeHint', () => {
+  const conn = (over: Partial<PosConnection>) => connection({ provider: 'square', mode: 'one_time', status: 'active', ...over });
+
+  it('tells a one-time connection that could keep in sync that it is not updating', () => {
+    expect(oneTimeHint(conn({}))).toBe(ONE_TIME_HINT);
+    expect(ONE_TIME_HINT).toBe(
+      'This connection imported once and is not updating. Turn on Keep in sync to pull new sales and stock every night.'
+    );
+    expect(ONE_TIME_HINT).not.toContain('\u2014');
+  });
+
+  it('says nothing for an ongoing connection, CSV, a provider that cannot keep in sync, or with no switch on screen', () => {
+    expect(oneTimeHint(conn({ mode: 'ongoing' }))).toBeNull();
+    expect(oneTimeHint(conn({ provider: 'csv' }))).toBeNull();
+    expect(oneTimeHint(conn({}), false)).toBeNull();
+    expect(oneTimeHint(conn({ status: 'needs_reauth' }))).toBeNull();
+    expect(oneTimeHint(conn({ status: 'disconnected' }))).toBeNull();
   });
 });
 
