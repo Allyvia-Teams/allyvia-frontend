@@ -40,6 +40,9 @@ import type {
 import { getCompanyBusinessInfo } from 'api/settings';
 import qbApi from 'api/qb';
 import squareApi from 'api/square';
+import { listConnections } from 'api/posIntegrations.api';
+import { keys as posKeys } from 'views/pos-integrations/hooks/usePosIntegrations';
+import { squareEntry } from 'views/integrations/squareEntry';
 import stripeApi from 'api/stripe.api';
 import { googleDriveAPI } from 'api/googleDrive.api';
 import { ACTIVE_PHASES, KIND_LABELS, shouldAutoTriggerNormalize, shouldPollState, sourceKind } from '../wizardState';
@@ -134,8 +137,13 @@ export function useIntegrationStatuses(companyId: string | undefined) {
     retry: false,
     staleTime: 30_000
   });
-  const anyConnected = !!qb.data?.is_connected || !!square.data?.connected || !!drive.data?.connected || !!stripe.data?.connected;
-  return { qb, square, drive, stripe, anyConnected };
+  // Square connects through the POS connector; the legacy status above is
+  // only for a company that still has a legacy connection (see squareEntry).
+  // Same key as the POS screens, so they share one cache.
+  const posConnections = useQuery({ queryKey: posKeys.connections, queryFn: listConnections, enabled: !!companyId, retry: false });
+  const squareCard = squareEntry(posConnections.data, square.data);
+  const anyConnected = !!qb.data?.is_connected || squareCard.source !== 'none' || !!drive.data?.connected || !!stripe.data?.connected;
+  return { qb, square, squareCard, posConnections, drive, stripe, anyConnected };
 }
 
 // poll=true keeps GET /jobs/{id}/ warm while the job is in an active phase —

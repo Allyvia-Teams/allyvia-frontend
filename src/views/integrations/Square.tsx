@@ -1,7 +1,15 @@
+// The legacy Square integration's page. It copied Square data into Allyvia
+// once, at connect, and never kept it up to date. New connections go through
+// the POS connector (/integrations/pos/connect/square). This page stays only
+// for a company that still has a legacy connection, to see its status and
+// disconnect; nothing here starts a new legacy connection. Everyone else is
+// sent to the wizard (legacySquareGate in squareEntry.ts).
+
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useDispatch, useSelector } from 'store';
-import { Box, Typography, Button, Alert, CircularProgress, Switch, Tab, Tabs } from '@mui/material';
+import { Box, Typography, Button, Alert, CircularProgress, Stack, Switch, Tab, Tabs } from '@mui/material';
 import { IconUnlink } from '@tabler/icons-react';
 import MainCard from 'ui-component/cards/MainCard';
 import AnimateButton from 'ui-component/extended/AnimateButton';
@@ -12,12 +20,14 @@ import squareApi from 'api/square';
 import {
   fetchSquareConnectionStatus,
   revokeSquareConnection,
-  initiateSquareConnection,
   fetchSquareImportStatus,
   triggerSquareImport
 } from 'store/slices/integrations';
 import { useTheme } from '@mui/material/styles';
+import { useConnections } from 'views/pos-integrations/hooks/usePosIntegrations';
 import { INTEGRATIONS_HUB_ROUTE } from './routes';
+import { legacySquareGate, legacySquareStatusKey, SQUARE_CONNECT_ROUTE, squareEntry } from './squareEntry';
+import { LEGACY_SQUARE_COPY } from './legacySquareCopy';
 
 interface TabPanelProps {
   children?: React.ReactNode;
@@ -35,8 +45,58 @@ function TabPanel(props: TabPanelProps) {
   );
 }
 
-export default function SquareIntegration() {
+/** Shows the legacy page to a company with a legacy Square connection; sends everyone else to the wizard. */
+export default function SquareLegacyGate() {
+  const { currentRole } = useSelector((state) => state.auth);
+  const companyId = currentRole?.company_id || null;
+  const status = useQuery({
+    queryKey: legacySquareStatusKey(companyId),
+    queryFn: () => squareApi.getConnectionStatus(companyId as string),
+    enabled: !!companyId,
+    retry: false
+  });
+
+  if (!currentRole) {
+    return (
+      <MainCard title="Square">
+        <Alert severity="warning">Please log in to manage Square.</Alert>
+      </MainCard>
+    );
+  }
+
+  const gate = legacySquareGate({ loading: status.isLoading, error: status.isError, status: status.data });
+  if (gate === 'redirect') return <Navigate to={SQUARE_CONNECT_ROUTE} replace />;
+  if (gate === 'loading') {
+    return (
+      <MainCard title="Square">
+        <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
+          <CircularProgress />
+        </Box>
+      </MainCard>
+    );
+  }
+  if (gate === 'error') {
+    return (
+      <MainCard title="Square">
+        <Alert
+          severity="warning"
+          action={
+            <Button color="inherit" size="small" onClick={() => status.refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          {LEGACY_SQUARE_COPY.statusError}
+        </Alert>
+      </MainCard>
+    );
+  }
+  return <SquareIntegration />;
+}
+
+function SquareIntegration() {
   const theme = useTheme();
+  const client = useQueryClient();
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const [tabValue, setTabValue] = useState(0);
@@ -80,23 +140,18 @@ export default function SquareIntegration() {
     }
   };
 
-  const handleConnect = async () => {
-    if (!companyId) return;
-
-    try {
-      const result = await dispatch(initiateSquareConnection(companyId)).unwrap();
-
-      window.location.href = result.auth_url;
-    } catch (error) {
-      console.error('Failed to initiate Square connection:', error);
-    }
-  };
+  // A POS Square connection alongside this one: the two write the same sales.
+  const posConnections = useConnections({ enabled: !!companyId });
+  const alsoOnPos = squareEntry(posConnections.data, { connected: true }).source === 'pos';
 
   const handleDisconnect = async () => {
     if (!companyId || !confirmDisconnect) return;
 
     await dispatch(revokeSquareConnection(companyId));
     setConfirmDisconnect(false);
+    // The gate rereads the status and, with no legacy connection left, sends
+    // the merchant to the wizard.
+    client.invalidateQueries({ queryKey: legacySquareStatusKey(companyId) });
   };
 
   const handleTabChange = (_event: React.SyntheticEvent, newValue: number) => {
@@ -152,27 +207,12 @@ export default function SquareIntegration() {
                 <Typography variant="h4">Square</Typography>
               </Box>
               <Typography variant="body2" color={isExpired ? 'warning.main' : 'textSecondary'} sx={{ mt: 1 }}>
-                {isConnected
-                  ? isExpired
-                    ? 'Token Expired - Reconnection Required'
-                    : `Connected: ${formatDateTime(square.connection.connectedAt)}`
-                  : 'Not Connected'}
+                {isConnected ? (isExpired ? 'Expired' : `Connected: ${formatDateTime(square.connection.connectedAt)}`) : 'Not Connected'}
               </Typography>
             </Box>
             <Box sx={{ display: 'flex', gap: 1 }}>
-              {!isConnected ? (
-                <AnimateButton>
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    onClick={handleConnect}
-                    disabled={square.ui.isConnecting}
-                    startIcon={square.ui.isConnecting ? <CircularProgress size={20} color="inherit" /> : undefined}
-                  >
-                    {square.ui.isConnecting ? 'Connecting...' : 'Connect to Square'}
-                  </Button>
-                </AnimateButton>
-              ) : (
+              {/* No connect button: a new connection goes through the POS wizard. */}
+              {isConnected && (
                 <>
                   {!confirmDisconnect ? (
                     <AnimateButton>
@@ -199,19 +239,12 @@ export default function SquareIntegration() {
           </Box>
         </Box>
 
-        {isExpired && (
-          <Alert
-            severity="warning"
-            sx={{ mb: 3 }}
-            action={
-              <Button color="inherit" size="small" onClick={handleConnect}>
-                Reconnect
-              </Button>
-            }
-          >
-            Your Square connection has expired. Please reconnect to Square to continue using the integration.
-          </Alert>
-        )}
+        <Stack spacing={2} sx={{ mb: 3 }}>
+          {alsoOnPos && <Alert severity="warning">{LEGACY_SQUARE_COPY.alsoOnPos}</Alert>}
+          {confirmDisconnect && <Alert severity="warning">{LEGACY_SQUARE_COPY.disconnectWarning}</Alert>}
+          {isExpired && <Alert severity="warning">{LEGACY_SQUARE_COPY.expired}</Alert>}
+          <Alert severity="info">{LEGACY_SQUARE_COPY.notice}</Alert>
+        </Stack>
 
         {/* Tabs and Content */}
         <Box>
@@ -236,10 +269,7 @@ export default function SquareIntegration() {
                 Import tab to import your data and the Sync History tab to review activity.
               </Alert>
             ) : (
-              <Alert severity="info">
-                Connect to Square to access your inventory, orders, payments, and customer data. Square provides real-time synchronization
-                of your point-of-sale information.
-              </Alert>
+              <Alert severity="info">{LEGACY_SQUARE_COPY.checking}</Alert>
             )}
           </TabPanel>
 
@@ -257,7 +287,7 @@ export default function SquareIntegration() {
                   Allyvia Data Import
                 </Typography>
                 <Typography variant="body2" color="textSecondary" sx={{ mb: 2 }}>
-                  Import your Square catalog, customers, and orders into Allyvia. Your data is never overwritten — re-running adds new
+                  Import your Square catalog, customers, and orders into Allyvia. Your data is never overwritten: re-running adds new
                   records only.
                 </Typography>
                 <AnimateButton>
@@ -265,7 +295,12 @@ export default function SquareIntegration() {
                     variant="contained"
                     color="primary"
                     onClick={() => dispatch(triggerSquareImport(companyId))}
-                    disabled={square.importJobLoading || square.importJob?.status === 'pending' || square.importJob?.status === 'running'}
+                    disabled={
+                      alsoOnPos ||
+                      square.importJobLoading ||
+                      square.importJob?.status === 'pending' ||
+                      square.importJob?.status === 'running'
+                    }
                   >
                     {square.importJob?.status === 'pending' || square.importJob?.status === 'running'
                       ? 'Importing...'
@@ -288,7 +323,7 @@ export default function SquareIntegration() {
                 </Box>
               </Box>
             ) : (
-              <Alert severity="info">Connect to Square to import your data into Allyvia.</Alert>
+              <Alert severity="info">{LEGACY_SQUARE_COPY.checking}</Alert>
             )}
           </TabPanel>
 
@@ -296,7 +331,7 @@ export default function SquareIntegration() {
             {isConnected && companyId ? (
               <DataMapping source="square" companyId={companyId} />
             ) : (
-              <Alert severity="info">Connect to Square to configure data mapping.</Alert>
+              <Alert severity="info">{LEGACY_SQUARE_COPY.checking}</Alert>
             )}
           </TabPanel>
 

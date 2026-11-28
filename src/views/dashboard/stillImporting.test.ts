@@ -180,3 +180,47 @@ describe('copy', () => {
     });
   });
 });
+
+describe('Still importing for Square', () => {
+  const squareJob = {
+    source: 'square',
+    status: 'running',
+    pct_complete: 0,
+    completed_entities: 1,
+    total_entities: 5,
+    error_message: '',
+    started_at: null,
+    completed_at: null
+  } as ImportJobStatus;
+  const squarePos = (initial: Partial<MigrationRunSummary>) =>
+    ({
+      id: 'sq',
+      provider: 'square',
+      provider_label: 'Square',
+      status: 'active',
+      latest_run: null,
+      initial_run: { id: 'r1', provider: 'square', kind: 'initial', status: 'extracting', progress: {}, source_totals: {}, ...initial }
+    }) as unknown as PosConnection;
+
+  it('tags from the POS run’s entities for a Square POS connection, not the legacy job’s fixed list', () => {
+    const items = globalSync({
+      squareImportJob: squareJob,
+      squareConnected: true,
+      posConnections: [squarePos({ progress: { product: { extracted: 3 } } })]
+    });
+    expect([...stillImportingTiles(items)].sort()).toEqual(PRODUCT_SIDE);
+  });
+
+  it('tags nothing for a Square POS connection whose active run is an incremental poll', () => {
+    // Placed in initial_run only to prove `kind` decides; a real server sends kind initial there.
+    const items = globalSync({ posConnections: [squarePos({ kind: 'incremental' })] });
+    expect(stillImportingTiles(items).size).toBe(0);
+  });
+
+  it('keeps the legacy job’s tiles for a legacy-only company', () => {
+    const items = globalSync({ squareImportJob: squareJob, squareConnected: true });
+    expect([...stillImportingTiles(items)].sort()).toEqual(
+      [...SALES_SIDE, ...INVENTORY_TILES].filter((v, i, a) => a.indexOf(v) === i).sort()
+    );
+  });
+});

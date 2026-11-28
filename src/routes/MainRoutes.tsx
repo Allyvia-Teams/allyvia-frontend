@@ -77,7 +77,6 @@ const BankIntegration = Loadable(lazy(() => import('views/integrations/Bank')));
 // Owner trust T15: Instagram sends her back here (the server's SOCIAL_INSTAGRAM_REDIRECT_URI points at this path).
 const InstagramCallback = Loadable(lazy(() => import('views/integrations/InstagramCallback')));
 const SquarePage = Loadable(lazy(() => import('views/integrations/Square')));
-const SquareCallback = Loadable(lazy(() => import('views/integrations/SquareCallback')));
 // POS data migration (the `integrations` Django app) — distinct from the
 // QuickBooks/Square financial connectors above, which sync an ongoing ledger.
 const PosIntegrationsHome = Loadable(lazy(() => import('views/pos-integrations')));
@@ -206,17 +205,20 @@ const MainRoutes = {
         { path: '/integrations/xero', element: <XeroPage /> },
         { path: '/integrations/bank', element: <BankIntegration /> },
         { path: '/integrations/instagram/callback', element: <InstagramCallback /> },
+        // Only a company with a legacy Square connection stays here (status and
+        // disconnect); everyone else is sent to the POS wizard.
         { path: '/integrations/square', element: <SquarePage /> },
-        { path: '/integrations/square/callback', element: <SquareCallback /> },
+        // Square's registered redirect URL. It now finishes the POS connector's
+        // OAuth (views/pos-integrations/oauthRedirect.ts).
+        { path: '/integrations/square/callback', element: <PosOAuthCallback provider="square" /> },
         { path: '/integrations/pos', element: <PosIntegrationsHome /> },
         { path: '/integrations/import', element: <ImportDropPage /> },
         { path: '/integrations/import/:dropId', element: <ImportDropPage /> },
         // The four-slot CSV wizard is superseded by Import data; kept one release behind this redirect.
         { path: '/integrations/pos/connect/csv', element: <Navigate to="/integrations/import" replace /> },
         { path: '/integrations/pos/connect/:provider', element: <PosConnectWizard /> },
-        // One redirect URL for every provider — the signed state says which
-        // connection came back, so a per-provider route would buy nothing and
-        // cost a registration in each provider's dashboard.
+        // One redirect URL for every provider but Square (above): the signed
+        // state says which connection came back.
         { path: '/integrations/pos/callback', element: <PosOAuthCallback /> },
         { path: '/integrations/pos/runs/:runId', element: <PosMigrationProgress /> },
         { path: '/integrations/pos/runs/:runId/report', element: <PosReconciliationReport /> },

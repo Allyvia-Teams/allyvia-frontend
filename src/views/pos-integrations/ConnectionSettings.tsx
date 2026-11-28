@@ -7,6 +7,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 
 import Alert from '@mui/material/Alert';
 import AlertTitle from '@mui/material/AlertTitle';
@@ -31,6 +32,10 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 
 import MainCard from 'ui-component/cards/MainCard';
+import squareApi from 'api/square';
+import { useSelector } from 'store';
+import { LEGACY_SQUARE_COPY } from 'views/integrations/legacySquareCopy';
+import { hasLegacySquare, LEGACY_SQUARE_ROUTE, legacySquareStatusKey } from 'views/integrations/squareEntry';
 import { ENTITY_LABELS } from 'api/posIntegrations.api';
 import DailyPullPanel from './components/DailyPullPanel';
 import LocationMappingStep from './components/LocationMappingStep';
@@ -65,6 +70,14 @@ export default function ConnectionSettings() {
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const { data: connection, isLoading } = useConnection(connectionId);
+  // A Square connection beside a legacy one: both write the same sales.
+  const companyId = useSelector((state) => state.auth.currentRole?.company_id) ?? null;
+  const legacySquare = useQuery({
+    queryKey: legacySquareStatusKey(companyId),
+    queryFn: () => squareApi.getConnectionStatus(companyId as string),
+    enabled: connection?.provider === 'square' && connection.status !== 'disconnected' && !!companyId,
+    retry: false
+  });
   // Webhook deltas and incremental polls are runs too, and on a syncing store
   // they fill the newest 50; the table is the merchant's own imports.
   const { data: runs } = useRuns(connectionId, { kind: 'initial' });
@@ -124,6 +137,18 @@ export default function ConnectionSettings() {
   return (
     <MainCard title={connection.provider_label}>
       <Stack spacing={3}>
+        {connection.provider === 'square' && isConnected && hasLegacySquare(legacySquare.data) && (
+          <Alert
+            severity="warning"
+            action={
+              <Button size="small" color="inherit" onClick={() => navigate(LEGACY_SQUARE_ROUTE)}>
+                {LEGACY_SQUARE_COPY.wizardBlockedAction}
+              </Button>
+            }
+          >
+            {LEGACY_SQUARE_COPY.posAlsoLegacy}
+          </Alert>
+        )}
         {connection.status === 'needs_reauth' && (
           <Alert
             severity="error"

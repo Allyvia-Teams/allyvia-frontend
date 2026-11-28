@@ -24,6 +24,7 @@ import {
   finishedImports,
   finishedMessage,
   globalSync,
+  hasSquarePosConnection,
   importJobError,
   importJobSync,
   isAnyImporting,
@@ -624,5 +625,86 @@ describe('finishedImports', () => {
     const message = finishedMessage(qb('completed'));
     expect(message).toBe('QuickBooks import finished.');
     expect(message).not.toMatch(/—/);
+  });
+});
+
+describe('Square: one entry, POS rules for a POS connection', () => {
+  const squareJob = (status: ImportJobStatus['status']) => job({ source: 'square', status });
+  const squarePos = (over: Partial<PosConnection> = {}) =>
+    connection({ id: 'sq', provider: 'square', provider_label: 'Square', shop_domain: '', ...over });
+  const squareRows = (items: IntegrationSync[]) => items.filter((item) => item.label === 'Square');
+
+  it('raises the chip while a Square POS connection’s initial run is active', () => {
+    const items = globalSync({ posConnections: [squarePos({ initial_run: run({ provider: 'square', status: 'committing' }) })], now: NOW });
+    expect(shown(items)).toEqual(['pos:sq']);
+    expect(chipView(items)?.kind).toBe('importing');
+  });
+
+  it('never raises it for a Square incremental poll or webhook run', () => {
+    for (const kind of ['incremental', 'webhook'] as const) {
+      const items = globalSync({
+        posConnections: [squarePos({ initial_run: null, latest_run: run({ provider: 'square', kind, status: 'extracting' }) })],
+        now: NOW
+      });
+      expect(shown(items)).toEqual([]);
+      expect(chipView(items)).toBeNull();
+    }
+  });
+
+  it('asks for review and fails like any POS import', () => {
+    expect(posSync(squarePos({ initial_run: run({ id: 'r9', provider: 'square', status: 'awaiting_approval' }) })).retry).toEqual({
+      kind: 'open',
+      path: '/integrations/pos/runs/r9/report'
+    });
+    expect(posSync(squarePos({ initial_run: run({ provider: 'square', status: 'failed' }) })).retry).toEqual({
+      kind: 'pos_import',
+      connectionId: 'sq'
+    });
+  });
+
+  it('keeps the legacy import job rule for a legacy-only company', () => {
+    const items = globalSync({ squareImportJob: squareJob('running'), squareConnected: true, now: NOW });
+    expect(shown(items)).toEqual(['square']);
+  });
+
+  it('lists Square once when a company has both: the POS connection, never the legacy job', () => {
+    const items = globalSync({
+      squareImportJob: squareJob('running'),
+      squareConnected: true,
+      posConnections: [squarePos({ initial_run: run({ provider: 'square', status: 'extracting' }) })],
+      now: NOW
+    });
+    expect(squareRows(items).map((item) => item.key)).toEqual(['pos:sq']);
+    expect(shown(items)).toEqual(['pos:sq']);
+  });
+
+  it('drops a failed legacy job too once the POS connection is past sign-in, even with no run yet', () => {
+    const items = globalSync({
+      squareImportJob: squareJob('failed'),
+      squareConnected: true,
+      posConnections: [squarePos({ latest_run: null, initial_run: null })],
+      now: NOW
+    });
+    expect(shown(items)).toEqual([]);
+    expect(squareRows(items)).toHaveLength(1);
+  });
+
+  it('still shows the legacy job beside a POS connection that never finished sign-in or was disconnected', () => {
+    for (const status of ['connecting', 'disconnected'] as const) {
+      const items = globalSync({
+        squareImportJob: squareJob('running'),
+        squareConnected: true,
+        posConnections: [squarePos({ status })],
+        now: NOW
+      });
+      expect(shown(items)).toEqual(['square']);
+    }
+  });
+
+  it('only counts Square connections for the dedupe', () => {
+    expect(hasSquarePosConnection([connection({ provider: 'lightspeed' })])).toBe(false);
+    expect(hasSquarePosConnection([squarePos()])).toBe(true);
+    expect(hasSquarePosConnection([squarePos({ status: 'needs_reauth' })])).toBe(true);
+    expect(hasSquarePosConnection(null)).toBe(false);
   });
 });

@@ -113,7 +113,7 @@ export default function Step2Integrations({ companyId, state, goToStep }: Step2I
   const [driveDialogOpen, setDriveDialogOpen] = useState(false);
   const [drivePickerOpen, setDrivePickerOpen] = useState(false);
   const [stripeLinkBusy, setStripeLinkBusy] = useState(false);
-  const { qb, square, drive, stripe } = useIntegrationStatuses(companyId);
+  const { qb, square, squareCard, posConnections, drive, stripe } = useIntegrationStatuses(companyId);
   const financialSource = useFinancialSource();
 
   const importSquare = useImportIntegration('square');
@@ -121,7 +121,15 @@ export default function Step2Integrations({ companyId, state, goToStep }: Step2I
   const importStripe = useImportIntegration('stripe');
 
   const qbState = stateFor(qb.isLoading, qb.isError, qb.data?.is_connected);
-  const squareState = stateFor(square.isLoading, square.isError, square.data?.connected);
+  // Square connects through the POS wizard. Only a legacy connection keeps the
+  // legacy page and its "Import data" (that import reads the legacy token).
+  const squareState: ChipState =
+    squareCard.source === 'none'
+      ? stateFor(square.isLoading || posConnections.isLoading, square.isError && posConnections.isError, false)
+      : squareCard.status === 'needs_attention'
+        ? 'needs-attention'
+        : 'connected';
+  const squareLegacy = squareCard.source === 'legacy';
   const driveState = stateFor(drive.isLoading, drive.isError, drive.data?.connected);
   // 403 (non-admin) or any error degrades the chip to 'unknown' — never blocks.
   const stripeState = stateFor(stripe.isLoading, stripe.isError, stripe.data?.connected);
@@ -171,12 +179,19 @@ export default function Step2Integrations({ companyId, state, goToStep }: Step2I
             name="Square"
             description="Connect POS for sales, inventory, and payment data."
             state={squareState}
-            primaryLabel={squareState === 'connected' ? 'Manage' : 'Connect'}
-            onPrimary={() => navigate('/integrations/square')}
-            secondaryLabel={squareState === 'connected' ? 'Import data' : undefined}
+            primaryLabel={squareCard.source === 'none' ? 'Connect' : 'Manage'}
+            onPrimary={() => navigate(squareCard.route)}
+            secondaryLabel={squareLegacy && squareState === 'connected' ? 'Import data' : undefined}
             onSecondary={() => importSquare.mutate()}
             secondaryBusy={importSquare.isPending}
-            statusLine={<ImportStatusLine state={state} kind="square" goToStep={goToStep} onRetry={() => importSquare.mutate()} />}
+            statusLine={
+              <ImportStatusLine
+                state={state}
+                kind="square"
+                goToStep={goToStep}
+                onRetry={squareLegacy ? () => importSquare.mutate() : undefined}
+              />
+            }
           />
         </Grid>
         <Grid size={{ xs: 12, md: 6 }}>

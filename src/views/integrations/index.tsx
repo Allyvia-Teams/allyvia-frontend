@@ -28,6 +28,8 @@ import { useConnections } from 'views/pos-integrations/hooks/usePosIntegrations'
 import { connectionPath, findLiveConnection } from 'views/pos-integrations/resumeRoutes';
 import type { ImportBanner, TileSync } from './tileSync';
 import { bankLastSynced, importBanner, posLastSynced, quickbooksLastSynced, squareLastSynced, tileSync } from './tileSync';
+import type { LegacySquareStatus } from './squareEntry';
+import { SQUARE_CONNECT_ROUTE, squareEntry } from './squareEntry';
 
 export interface IntegrationCatalogItem {
   id: string;
@@ -61,7 +63,7 @@ export const createIntegrationCatalog = (): IntegrationCatalogItem[] => [
     description: 'Connect sales, inventory, and payment data from Square.',
     category: 'Point of sale',
     availability: 'available',
-    route: '/integrations/square'
+    route: SQUARE_CONNECT_ROUTE
   },
   {
     id: 'stripe-connect',
@@ -122,14 +124,16 @@ export const createIntegrationCatalog = (): IntegrationCatalogItem[] => [
 
 export type IntegrationDisplayStatus = 'available' | 'connected' | 'needs_attention' | 'unavailable' | 'loading';
 
-const POS_CATALOG_PROVIDERS = ['shopify', 'lightspeed'] as const;
+const POS_CATALOG_PROVIDERS = ['square', 'shopify', 'lightspeed'] as const;
 
 /**
  * Status and route for the POS cards that connect through the shared wizard.
  * A live connection's Manage opens its connection page (history, approvals);
  * one still finishing sign-in stays on Connect, which resumes the wizard.
+ * Square only: a company with a legacy Square connection and no POS one keeps
+ * Manage on the legacy page (see squareEntry).
  */
-export const posCatalogOverrides = (connections: PosConnection[] | undefined) => {
+export const posCatalogOverrides = (connections: PosConnection[] | undefined, legacySquare?: Partial<LegacySquareStatus> | null) => {
   const statusById: Partial<Record<string, IntegrationDisplayStatus>> = {};
   const routeById: Partial<Record<string, string>> = {};
   POS_CATALOG_PROVIDERS.forEach((provider) => {
@@ -138,6 +142,11 @@ export const posCatalogOverrides = (connections: PosConnection[] | undefined) =>
     statusById[provider] = connection.status === 'active' ? 'connected' : 'needs_attention';
     routeById[provider] = connectionPath(connection.id);
   });
+  const square = squareEntry(connections, legacySquare);
+  if (square.source === 'legacy') {
+    statusById.square = square.status;
+    routeById.square = square.route;
+  }
   return { statusById, routeById };
 };
 
@@ -340,7 +349,12 @@ export default function IntegrationsHub({ embedded = false }: { embedded?: boole
     shouldRetryOnError: false
   });
   const posConnections = useConnections({ enabled: !!currentRole && isAdmin });
-  const pos = posCatalogOverrides(posConnections.data);
+  const legacySquare: LegacySquareStatus = {
+    connected: square.connection.status === 'connected' || square.connection.status === 'expired',
+    token_valid: square.connection.status !== 'expired'
+  };
+  const pos = posCatalogOverrides(posConnections.data, legacySquare);
+  const squareCard = squareEntry(posConnections.data, legacySquare);
   const stripeConnect = useSWR(
     companyId ? `integration-stripe-connect-${companyId}` : null,
     () => stripeApi.getConnectionStatus(companyId || ''),
@@ -354,8 +368,6 @@ export default function IntegrationsHub({ embedded = false }: { embedded?: boole
       : quickbooks.connection.status === 'connected' || quickbooks.connection.status === 'refreshing'
         ? 'connected'
         : 'available';
-  const squareStatus: IntegrationDisplayStatus =
-    square.connection.status === 'expired' ? 'needs_attention' : square.connection.status === 'connected' ? 'connected' : 'available';
 
   // Fetch connection statuses on mount
   useEffect(() => {
@@ -383,7 +395,6 @@ export default function IntegrationsHub({ embedded = false }: { embedded?: boole
             ? 'connected'
             : 'available',
     quickbooks: qbStatus,
-    square: squareStatus,
     'stripe-connect': stripeConnect.isLoading
       ? 'loading'
       : stripeConnect.data?.action_required && stripeConnect.data?.connected
@@ -407,13 +418,16 @@ export default function IntegrationsHub({ embedded = false }: { embedded?: boole
   const posConnection = (provider: (typeof POS_CATALOG_PROVIDERS)[number]) => findLiveConnection(posConnections.data, provider);
   const syncById: Partial<Record<string, TileSync>> = {
     bank: tileSync(firstImport('bank'), bankLastSynced(financialSource.data), isConnected('bank')),
-    quickbooks: tileSync(firstImport('quickbooks'), quickbooksLastSynced(qbSyncStatuses, quickbooks.importJob), isConnected('quickbooks')),
-    square: tileSync(firstImport('square'), squareLastSynced(square.importJob), isConnected('square'))
+    quickbooks: tileSync(firstImport('quickbooks'), quickbooksLastSynced(qbSyncStatuses, quickbooks.importJob), isConnected('quickbooks'))
   };
   POS_CATALOG_PROVIDERS.forEach((provider) => {
     const connection = posConnection(provider);
     syncById[provider] = tileSync(connection && firstImport(`pos:${connection.id}`), posLastSynced(connection), isConnected(provider));
   });
+  // A legacy Square connection keeps the legacy import job's rule; a POS one follows the POS rules above.
+  if (squareCard.source === 'legacy') {
+    syncById.square = tileSync(firstImport('square'), squareLastSynced(square.importJob), isConnected('square'));
+  }
   const banner = importBanner(firstImports);
 
   const body = (

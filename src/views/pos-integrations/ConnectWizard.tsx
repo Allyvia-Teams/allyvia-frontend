@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -33,6 +34,10 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
 import MainCard from 'ui-component/cards/MainCard';
+import squareApi from 'api/square';
+import { useSelector } from 'store';
+import { LEGACY_SQUARE_COPY } from 'views/integrations/legacySquareCopy';
+import { LEGACY_SQUARE_ROUTE, legacySquareStatusKey, squareWizardBlocked } from 'views/integrations/squareEntry';
 import type { ConnectionLocations, ConnectionMode, CsvEntity, DateOrder, Provider } from 'api/posIntegrations.api';
 import { ENTITY_LABELS, PROVIDER_LABELS } from 'api/posIntegrations.api';
 import FileUploadStep from './components/FileUploadStep';
@@ -86,10 +91,22 @@ export default function ConnectWizard() {
   const STEPS = isOauth ? OAUTH_STEPS : CSV_STEPS;
 
   const { data: connections } = useConnections();
+  // Square only: a company still on the legacy Square integration must
+  // disconnect it first, or both would write the same sales.
+  const companyId = useSelector((state) => state.auth.currentRole?.company_id) ?? null;
+  const legacySquare = useQuery({
+    queryKey: legacySquareStatusKey(companyId),
+    queryFn: () => squareApi.getConnectionStatus(companyId as string),
+    enabled: provider === 'square' && !!companyId,
+    retry: false
+  });
+  const legacyBlocked = squareWizardBlocked(provider, connections, legacySquare.data);
+  // Not knowing yet is not a yes: hold Continue until the legacy status is in.
+  const legacyPending = provider === 'square' && legacySquare.isLoading;
   const createConnection = useCreateConnection();
   const { data: connection } = useConnection(connectionId ?? undefined);
   const uploadFiles = useUploadFiles(connectionId ?? '');
-  const authorize = useAuthorize(connectionId ?? '');
+  const authorize = useAuthorize(connectionId ?? '', provider);
   const setShopDomainOnConnection = useSetShopDomain(connectionId ?? '');
   const { data: mapping, isLoading: mappingLoading } = useMapping(connectionId ?? undefined, step >= 2);
   const confirmMapping = useConfirmMapping(connectionId ?? '');
@@ -228,6 +245,19 @@ export default function ConnectWizard() {
 
         <Divider />
 
+        {legacyBlocked && (
+          <Alert
+            severity="warning"
+            action={
+              <Button color="inherit" size="small" onClick={() => navigate(LEGACY_SQUARE_ROUTE)}>
+                {LEGACY_SQUARE_COPY.wizardBlockedAction}
+              </Button>
+            }
+          >
+            {LEGACY_SQUARE_COPY.wizardBlocked}
+          </Alert>
+        )}
+
         {step === 0 && (
           <Stack spacing={2}>
             <Typography variant="body2" color="text.secondary">
@@ -261,7 +291,9 @@ export default function ConnectWizard() {
               <Button
                 variant="contained"
                 onClick={handleStart}
-                disabled={createConnection.isPending || setShopDomainOnConnection.isPending || !shopDomainReady}
+                disabled={
+                  createConnection.isPending || setShopDomainOnConnection.isPending || !shopDomainReady || legacyBlocked || legacyPending
+                }
               >
                 Continue
               </Button>
@@ -276,7 +308,7 @@ export default function ConnectWizard() {
               system — we only read your customers, catalogue, stock and sales history.
             </Typography>
             <Box>
-              <Button variant="contained" onClick={handleSignIn} disabled={authorize.isPending}>
+              <Button variant="contained" onClick={handleSignIn} disabled={authorize.isPending || legacyBlocked || legacyPending}>
                 {authorize.isPending ? 'Opening…' : `Sign in to ${providerLabel}`}
               </Button>
             </Box>

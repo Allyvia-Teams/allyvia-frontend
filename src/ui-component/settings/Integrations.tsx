@@ -19,12 +19,14 @@ import xeroApi from 'api/xero.api';
 import squareApi from 'api/square';
 import subscriptionAPI from 'api/subscription.api';
 import stripeApi from 'api/stripe.api';
+import { useConnections } from 'views/pos-integrations/hooks/usePosIntegrations';
+import { squareEntry } from 'views/integrations/squareEntry';
 
 interface IntegrationsProps {
   companyId: string;
 }
 
-type ChipState = 'connected' | 'disconnected' | 'coming-soon' | 'loading' | 'unknown';
+type ChipState = 'connected' | 'needs-attention' | 'disconnected' | 'coming-soon' | 'loading' | 'unknown';
 
 interface ProviderRow {
   id: string;
@@ -40,6 +42,8 @@ const chipFor = (state: ChipState) => {
   switch (state) {
     case 'connected':
       return <Chip size="small" label="Connected" color="success" variant="outlined" />;
+    case 'needs-attention':
+      return <Chip size="small" label="Needs attention" color="warning" variant="outlined" />;
     case 'disconnected':
       return <Chip size="small" label="Not connected" variant="outlined" />;
     case 'coming-soon':
@@ -72,13 +76,19 @@ export default function Integrations({ companyId }: IntegrationsProps) {
 
   const qbState: ChipState = qb.isLoading ? 'loading' : qb.error ? 'unknown' : qb.data?.is_connected ? 'connected' : 'disconnected';
   const xeroState: ChipState = xero.isLoading ? 'loading' : xero.error ? 'unknown' : xero.data?.is_connected ? 'connected' : 'disconnected';
-  const squareState: ChipState = square.isLoading
-    ? 'loading'
-    : square.error
-      ? 'unknown'
-      : square.data?.connected
+  // Square: the POS connector's connection, or a legacy one (see squareEntry).
+  const posConnections = useConnections({ enabled: !!companyId });
+  const squareCard = squareEntry(posConnections.data, square.data);
+  const squareState: ChipState =
+    squareCard.source === 'none' && (square.isLoading || posConnections.isLoading)
+      ? 'loading'
+      : squareCard.status === 'connected'
         ? 'connected'
-        : 'disconnected';
+        : squareCard.status === 'needs_attention'
+          ? 'needs-attention'
+          : square.error && posConnections.isError
+            ? 'unknown'
+            : 'disconnected';
   const stripeStatus = String(subscription.data?.status || '').toLowerCase();
   const stripeState: ChipState = subscription.isLoading
     ? 'loading'
@@ -117,8 +127,8 @@ export default function Integrations({ companyId }: IntegrationsProps) {
       name: 'Square',
       description: 'Connect POS for sales, inventory, and payment data.',
       state: squareState,
-      primaryLabel: squareState === 'connected' ? 'Manage' : 'Connect',
-      onPrimary: () => navigate('/integrations/square')
+      primaryLabel: squareCard.source === 'none' ? 'Connect' : 'Manage',
+      onPrimary: () => navigate(squareCard.route)
     },
     {
       id: 'clover',
@@ -180,7 +190,7 @@ export default function Integrations({ companyId }: IntegrationsProps) {
               <span>
                 <Button
                   size="small"
-                  variant={row.state === 'connected' ? 'outlined' : 'contained'}
+                  variant={row.state === 'connected' || row.state === 'needs-attention' ? 'outlined' : 'contained'}
                   onClick={row.onPrimary}
                   disabled={row.disabled || row.state === 'loading'}
                   sx={row.disabled ? { cursor: 'not-allowed' } : undefined}
