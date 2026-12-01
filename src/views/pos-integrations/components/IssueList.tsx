@@ -31,6 +31,11 @@ const HEADLINES: Record<string, string> = {
   duplicate_product_sku: 'Items whose SKU already exists in Allyvia',
   duplicate_product_barcode: 'Items sharing a barcode with an existing item',
   product_unnamed: 'Products with no name',
+  duplicate_employee_email: 'Staff who already exist in Allyvia',
+  duplicate_employee_phone: 'Staff sharing a phone number with an existing employee',
+  duplicate_employee_name: 'Staff with the same name as an existing employee',
+  employee_email_placeholder: 'Staff with no email address',
+  source_unnamed: 'Staff with no first or last name',
   order_undated: 'Sales with no date',
   order_total_missing: 'Sales with no total',
   order_currency_missing: 'Sales with no currency',
@@ -66,7 +71,10 @@ const OUTCOMES: Record<string, string> = {
   date_in_future: 'Imported as-is — usually a mistyped year in the export.',
   order_arithmetic_mismatch: 'We import the total your system reported, not a recalculated one.',
   line_quantity_rounded: 'Amounts are unchanged; only the unit count was rounded.',
-  phone_unparseable: 'The number was kept exactly as written.'
+  phone_unparseable: 'The number was kept exactly as written.',
+  duplicate_employee_email: 'Linked to the existing employee. Their pay, role and login are unchanged.',
+  employee_email_placeholder: 'Imported with a placeholder address. Add their real email before inviting them.',
+  source_unnamed: 'Not imported. Add the name in your point of sale and pull again.'
 };
 
 interface Props {

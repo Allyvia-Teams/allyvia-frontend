@@ -30,6 +30,7 @@ type Action = 'merge' | 'create';
 const MATCH_LABELS: Record<string, string> = {
   email: 'Same email',
   phone: 'Same phone',
+  name: 'Same name',
   sku: 'Same SKU',
   barcode: 'Same barcode'
 };

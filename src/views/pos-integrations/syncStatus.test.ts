@@ -14,7 +14,9 @@ import {
   merchantImports,
   pullNowBlocker,
   relativeTime,
-  shouldPollSync
+  shouldPollSync,
+  staffAccessPrompt,
+  staffReconnectOutcome
 } from './syncStatus';
 
 const NOW = new Date('2026-10-27T12:00:00Z');
@@ -231,5 +233,54 @@ describe('merchantImports', () => {
     ] as MigrationRunSummary[];
     expect(merchantImports(runs).map((run) => run.id)).toEqual(['i2', 'i1']);
     expect(merchantImports(undefined)).toEqual([]);
+  });
+});
+
+describe('reconnect to grant staff access', () => {
+  const square = (over: Partial<PosConnection> = {}) => connection({ provider: 'square', provider_label: 'Square', ...over });
+  const missing = { granted: false, needs_reconnect: true, reason: 'Staff were not imported', since: '2026-11-30T10:00:00Z' };
+  const granted = { granted: true, needs_reconnect: false, reason: '', since: '2026-11-30T10:00:00Z' };
+
+  it('asks when the connection works but was never granted staff access', () => {
+    const prompt = staffAccessPrompt(square({ staff_access: missing }));
+
+    expect(prompt?.action).toBe('Reconnect Square to grant staff access');
+    expect(prompt?.body).toContain('Customers, items and sales keep syncing');
+  });
+
+  it('asks on a drifted connection too: drift is not a reason to hide it', () => {
+    expect(staffAccessPrompt(square({ status: 'needs_attention', staff_access: missing }))).not.toBeNull();
+  });
+
+  it('says nothing once access is granted, or before the server has checked', () => {
+    expect(staffAccessPrompt(square({ staff_access: granted }))).toBeNull();
+    expect(staffAccessPrompt(square({ staff_access: { granted: null, needs_reconnect: false, reason: '', since: null } }))).toBeNull();
+  });
+
+  it('says nothing for a provider or a server without the field', () => {
+    expect(staffAccessPrompt(connection({ staff_access: null }))).toBeNull();
+    expect(staffAccessPrompt(connection())).toBeNull();
+  });
+
+  it('leaves a connection that needs re-authorizing to its own prompt', () => {
+    expect(staffAccessPrompt(square({ status: 'needs_reauth', staff_access: missing }))).toBeNull();
+    expect(staffAccessPrompt(square({ status: 'disconnected', staff_access: missing }))).toBeNull();
+  });
+
+  it('tells the merchant to pull once access is granted, and promises no invitations', () => {
+    const outcome = staffReconnectOutcome(square({ staff_access: granted }));
+
+    expect(outcome.severity).toBe('success');
+    expect(outcome.text).toContain('Pull now');
+    expect(outcome.text).toContain('Nobody is invited');
+  });
+
+  it('says so when the merchant came back without approving it', () => {
+    expect(staffReconnectOutcome(square({ staff_access: missing })).severity).toBe('warning');
+  });
+
+  it('counts imported staff in the pull summary', () => {
+    expect(committedSummary({ employee: 1 })).toBe('1 staff member');
+    expect(committedSummary({ order: 2, employee: 14 })).toBe('2 orders, 14 staff members');
   });
 });

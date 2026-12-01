@@ -39,7 +39,8 @@ const STATUS_TEXT: Record<RunStatus, string> = {
   cancelled: 'Cancelled.'
 };
 
-const ENTITY_ORDER = ['customer', 'product', 'variant', 'inventory_level', 'vendor', 'employee', 'order', 'expense'];
+// Staff after sales: a POS import reads five things about the shop and then its team.
+const ENTITY_ORDER = ['customer', 'product', 'variant', 'inventory_level', 'vendor', 'order', 'employee', 'expense'];
 
 export default function MigrationProgress() {
   const { runId } = useParams<{ runId: string }>();
