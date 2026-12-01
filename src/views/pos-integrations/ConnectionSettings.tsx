@@ -6,7 +6,7 @@
 // omission on the day it stops working.
 
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 
 import Alert from '@mui/material/Alert';
@@ -46,11 +46,21 @@ import {
   useDisconnect,
   useProviders,
   useRuns,
+  useAuthorize,
   useSyncPolling,
   useUpdateConnection
 } from './hooks/usePosIntegrations';
-import { RECONNECT_STATE } from './resumeRoutes';
-import { disconnectView, finalPullError, merchantImports, oneTimeHint, shouldPollSync, supportsOngoingSync } from './syncStatus';
+import { cameFromStaffReconnect, markStaffReconnect, RECONNECT_STATE } from './resumeRoutes';
+import {
+  disconnectView,
+  finalPullError,
+  merchantImports,
+  oneTimeHint,
+  shouldPollSync,
+  staffAccessPrompt,
+  staffReconnectOutcome,
+  supportsOngoingSync
+} from './syncStatus';
 
 const RUN_STATUS_LABELS: Record<string, string> = {
   pending: 'Queued',
@@ -68,6 +78,7 @@ const formatDate = (value: string | null) => (value ? new Date(value).toLocaleSt
 export default function ConnectionSettings() {
   const { connectionId } = useParams<{ connectionId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   const { data: connection, isLoading } = useConnection(connectionId);
@@ -104,6 +115,20 @@ export default function ConnectionSettings() {
     }
   }, [view, navigate]);
 
+  // Straight to the provider's consent screen, not through the wizard: this
+  // connection is active, so the wizard would skip sign-in altogether.
+  const authorize = useAuthorize(connectionId ?? '', connection?.provider);
+  const grantStaffAccess = async () => {
+    if (!connection) return;
+    try {
+      const { authorize_url: url } = await authorize.mutateAsync();
+      markStaffReconnect(connection.id);
+      window.location.assign(url);
+    } catch {
+      // The hook has already said why.
+    }
+  };
+
   const runDisconnect = async (finalPull: boolean) => {
     if (!connection) return;
     try {
@@ -137,6 +162,8 @@ export default function ConnectionSettings() {
   const refusedTopics = Object.keys(connection.webhooks?.errors ?? {});
   const hasLocations = Object.keys(connection.locations ?? {}).length > 0;
   const isConnected = connection.status !== 'disconnected';
+  const staffPrompt = staffAccessPrompt(connection);
+  const staffOutcome = cameFromStaffReconnect(location.state) ? staffReconnectOutcome(connection) : null;
 
   return (
     <MainCard title={connection.provider_label}>
@@ -168,6 +195,22 @@ export default function ConnectionSettings() {
           >
             <AlertTitle>Reconnect needed</AlertTitle>
             Allyvia can no longer read from {connection.provider_label}. Nothing is being synced until you reconnect.
+          </Alert>
+        )}
+
+        {staffOutcome && <Alert severity={staffOutcome.severity}>{staffOutcome.text}</Alert>}
+
+        {staffPrompt && (
+          <Alert
+            severity="info"
+            action={
+              <Button size="small" color="inherit" disabled={authorize.isPending} onClick={grantStaffAccess}>
+                {staffPrompt.action}
+              </Button>
+            }
+          >
+            <AlertTitle>{staffPrompt.title}</AlertTitle>
+            {staffPrompt.body}
           </Alert>
         )}
 

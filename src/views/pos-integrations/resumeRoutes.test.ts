@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
 import type { MigrationRunSummary, PosConnection, RunStatus } from 'api/posIntegrations.api';
-import { findLiveConnection, isReconnecting, RECONNECT_STATE, wizardResumeRoute } from './resumeRoutes';
+import {
+  afterOAuthRoute,
+  cameFromStaffReconnect,
+  findLiveConnection,
+  isReconnecting,
+  markStaffReconnect,
+  RECONNECT_STATE,
+  takeStaffReconnect,
+  wizardResumeRoute
+} from './resumeRoutes';
 
 const run = (status: RunStatus, kind: MigrationRunSummary['kind'] = 'initial') =>
   ({ id: 'run-1', kind, status }) as PosConnection['latest_run'];
@@ -90,5 +99,64 @@ describe('connect wizard resume by run kind', () => {
 
   it('still sends an initial import that is committing to its progress page', () => {
     expect(wizardDestination([connection({ latest_run: run('committing', 'initial') })])).toBe('/integrations/pos/runs/run-1');
+  });
+});
+
+describe('reconnecting to grant staff access', () => {
+  const memoryStore = () => {
+    const data = new Map<string, string>();
+    return {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => void data.set(key, value),
+      removeItem: (key: string) => void data.delete(key)
+    };
+  };
+  const square = { id: 'conn-1', provider: 'square' } as const;
+
+  it('returns the merchant to the settings page that started it', () => {
+    const store = memoryStore();
+    markStaffReconnect('conn-1', store);
+
+    const next = afterOAuthRoute(square, takeStaffReconnect(store));
+
+    expect(next.path).toBe('/integrations/pos/connections/conn-1');
+    expect(cameFromStaffReconnect(next.state)).toBe(true);
+  });
+
+  it('sends every other connect into the wizard, as before', () => {
+    const next = afterOAuthRoute(square, takeStaffReconnect(memoryStore()));
+
+    expect(next.path).toBe('/integrations/pos/connect/square');
+    expect(next.state).toEqual(RECONNECT_STATE);
+    expect(cameFromStaffReconnect(next.state)).toBe(false);
+  });
+
+  it('ignores a marker left for a different connection', () => {
+    expect(afterOAuthRoute(square, 'conn-2').path).toBe('/integrations/pos/connect/square');
+  });
+
+  it('reads the marker once, so a declined attempt cannot redirect a later connect', () => {
+    const store = memoryStore();
+    markStaffReconnect('conn-1', store);
+
+    expect(takeStaffReconnect(store)).toBe('conn-1');
+    expect(takeStaffReconnect(store)).toBeNull();
+  });
+
+  it('survives storage that is unavailable or throws', () => {
+    const broken = {
+      getItem: () => {
+        throw new Error('blocked');
+      },
+      setItem: () => {
+        throw new Error('blocked');
+      },
+      removeItem: () => {}
+    };
+
+    expect(() => markStaffReconnect('conn-1', broken)).not.toThrow();
+    expect(takeStaffReconnect(broken)).toBeNull();
+    expect(() => markStaffReconnect('conn-1', null)).not.toThrow();
+    expect(takeStaffReconnect(null)).toBeNull();
   });
 });

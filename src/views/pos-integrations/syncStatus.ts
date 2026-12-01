@@ -18,6 +18,40 @@ import type {
   RunStatus
 } from 'api/posIntegrations.api';
 
+/**
+ * The "reconnect to grant staff access" prompt, or null when there is nothing
+ * to ask. Only for a connection that is otherwise working: `needs_reauth` has
+ * its own, louder prompt, and reconnecting there grants staff access too.
+ */
+export const staffAccessPrompt = (
+  connection: Pick<PosConnection, 'status' | 'provider_label' | 'staff_access'>
+): { title: string; body: string; action: string } | null => {
+  if (connection.status !== 'active' && connection.status !== 'needs_attention') return null;
+  if (!connection.staff_access?.needs_reconnect) return null;
+  const label = connection.provider_label;
+  return {
+    title: `Your ${label} team isn’t in Allyvia yet`,
+    body:
+      `This connection was set up before Allyvia could import staff, so ${label} hasn’t been asked for permission to share your team. ` +
+      `Reconnect and approve it, then pull to bring your team in. Customers, items and sales keep syncing either way.`,
+    action: `Reconnect ${label} to grant staff access`
+  };
+};
+
+/** What the settings page says once the merchant is back from granting it. */
+export const staffReconnectOutcome = (
+  connection: Pick<PosConnection, 'provider_label' | 'staff_access'>
+): { severity: 'success' | 'warning'; text: string } =>
+  connection.staff_access?.needs_reconnect
+    ? {
+        severity: 'warning',
+        text: `${connection.provider_label} is connected, but staff access wasn’t approved, so your team still can’t be imported.`
+      }
+    : {
+        severity: 'success',
+        text: `Staff access granted. Use “Pull now” below to bring your ${connection.provider_label} team in. Nobody is invited or given a login.`
+      };
+
 /** Statuses where the server is still working on a run and the screen should keep asking. */
 export const ACTIVE_RUN_STATUSES: RunStatus[] = ['pending', 'extracting', 'validating', 'committing'];
 
@@ -57,7 +91,8 @@ const COMMITTED_NOUNS: Array<[string, string, string]> = [
   ['inventory_level', 'stock level', 'stock levels'],
   ['customer', 'customer', 'customers'],
   ['product', 'product', 'products'],
-  ['variant', 'variant', 'variants']
+  ['variant', 'variant', 'variants'],
+  ['employee', 'staff member', 'staff members']
 ];
 
 /** "3 orders, 1 stock level", or 'No changes' when nothing was committed. */

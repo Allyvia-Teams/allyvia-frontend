@@ -24,7 +24,7 @@ import MainCard from 'ui-component/cards/MainCard';
 import type { Provider } from 'api/posIntegrations.api';
 import { PROVIDER_LABELS } from 'api/posIntegrations.api';
 import { useCompleteOAuth } from './hooks/usePosIntegrations';
-import { RECONNECT_STATE } from './resumeRoutes';
+import { afterOAuthRoute, RECONNECT_STATE, takeStaffReconnect } from './resumeRoutes';
 
 /** `provider` is set by a provider's own callback route; the shared route reads it from the query. */
 export default function PosOAuthCallback({ provider: routeProvider }: { provider?: Provider }) {
@@ -50,6 +50,9 @@ export default function PosOAuthCallback({ provider: routeProvider }: { provider
   useEffect(() => {
     if (started.current) return;
     started.current = true;
+    // Read (and cleared) on every arrival, so a declined or failed attempt
+    // cannot redirect some later, unrelated connect.
+    const staffReconnectId = takeStaffReconnect();
 
     // Shopify (and later Clover/Lightspeed) finish the exchange on the API
     // and bounce here with connection + status, not code + state.
@@ -74,7 +77,8 @@ export default function PosOAuthCallback({ provider: routeProvider }: { provider
     complete
       .mutateAsync({ provider, code, state })
       .then((connection) => {
-        navigate(`/integrations/pos/connect/${connection.provider}`, { replace: true, state: RECONNECT_STATE });
+        const next = afterOAuthRoute(connection, staffReconnectId);
+        navigate(next.path, { replace: true, state: next.state });
       })
       .catch((err: any) => {
         setError(err?.response?.data?.detail ?? `We couldn’t finish connecting ${label}. Please try again.`);

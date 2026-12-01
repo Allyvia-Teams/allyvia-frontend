@@ -61,6 +61,19 @@ export interface UploadedFile {
   uploaded_at: string | null;
 }
 
+/**
+ * Square only, for now. A connection authorized before Allyvia asked for the
+ * staff permission cannot read team members until the merchant approves
+ * Square's consent screen again; `needs_reconnect` is that case. `granted` is
+ * null until a pull, an import or a reconnect has asked the provider.
+ */
+export interface StaffAccess {
+  granted: boolean | null;
+  needs_reconnect: boolean;
+  reason: string;
+  since: string | null;
+}
+
 export interface PosConnection {
   id: string;
   provider: Provider;
@@ -86,6 +99,9 @@ export interface PosConnection {
   /** The daily pull and the disconnect, for the connection card. Optional so
    *  a backend without it still renders. */
   sync?: ConnectionSync;
+  /** Whether the POS lets Allyvia read staff. Null for a provider with no such
+   *  permission; absent from older servers. See `StaffAccess`. */
+  staff_access?: StaffAccess | null;
   created_at: string;
   updated_at: string;
   latest_drift?: DriftReport | null;
