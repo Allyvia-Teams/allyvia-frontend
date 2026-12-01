@@ -254,6 +254,8 @@ export default function Suppliers() {
   const onImported = (result: VendorCommitResult) => {
     setNotice(describeCommitResult(result));
     setIncomingKey((key) => key + 1);
+    // An import can add vendors and open orders: the table's counts move too.
+    load();
   };
 
   return (
@@ -282,7 +284,8 @@ export default function Suppliers() {
         </Stack>
       </Box>
 
-      <IncomingOrders refreshKey={incomingKey} />
+      {/* A receipt that completes an order drops it from the Open orders count. */}
+      <IncomingOrders refreshKey={incomingKey} onReceived={() => load()} />
 
       <MainCard
         title="Vendors"
