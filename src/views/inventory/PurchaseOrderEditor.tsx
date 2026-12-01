@@ -191,7 +191,7 @@ const staleMessage = (parsed: ParsedApiError): string | null => {
 // Receiving a delivery
 // ---------------------------------------------------------------------------
 
-interface ReceiveDialogProps {
+export interface ReceiveDialogProps {
   open: boolean;
   order: PurchaseOrder;
   onClose: () => void;
@@ -199,7 +199,8 @@ interface ReceiveDialogProps {
   onStale: (message: string) => void;
 }
 
-function ReceiveDialog({ open, order, onClose, onReceived, onStale }: ReceiveDialogProps) {
+/** Also used by the Vendors tab's Incoming orders list, so there is one receive form. */
+export function ReceiveDialog({ open, order, onClose, onReceived, onStale }: ReceiveDialogProps) {
   const [rows, setRows] = useState<ReceiveDraftRow[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [touched, setTouched] = useState(false);

@@ -13,6 +13,8 @@ import {
   describePlanSummary,
   importButtonLabel,
   incomingOrdersQuery,
+  pickDroppedFiles,
+  receivedLabelLines,
   receiveAllPayload,
   rowStatusChip
 } from './vendorImport';
@@ -321,5 +323,73 @@ describe('COLUMN_FIELD_OPTIONS', () => {
 
   it('has no em dashes in its labels', () => {
     COLUMN_FIELD_OPTIONS.forEach((o) => expect(o.label).not.toContain('—'));
+  });
+});
+
+describe('receivedLabelLines', () => {
+  const result = {
+    lines: [
+      { id: 'l1', inventory_item_id: 11, name: 'Mug', sku: 'HX-1' },
+      { id: 'l2', inventory_item_id: 12, name: 'Tote', sku: null },
+      { id: 'l3', inventory_item_id: 13, name: 'Card', sku: 'HX-3' }
+    ],
+    received_now: [
+      { line_id: 'l1', delta: 4 },
+      { line_id: 'l2', delta: 2 }
+    ]
+  };
+
+  it('has one label line per line that arrived, at the quantity that arrived', () => {
+    expect(receivedLabelLines(result)).toEqual([
+      { itemId: 11, name: 'Mug', sku: 'HX-1', quantity: 4 },
+      { itemId: 12, name: 'Tote', sku: '', quantity: 2 }
+    ]);
+  });
+
+  it('skips a line that was not part of this delivery', () => {
+    expect(receivedLabelLines(result).map((l) => l.itemId)).not.toContain(13);
+  });
+
+  it('adds up two movements on one line', () => {
+    const twice = { ...result, received_now: [...result.received_now, { line_id: 'l1', delta: 1 }] };
+    expect(receivedLabelLines(twice)[0].quantity).toBe(5);
+  });
+});
+
+describe('pickDroppedFiles', () => {
+  const f = (name: string) => ({ name }) as File;
+
+  it('takes one vendor file', () => {
+    expect(pickDroppedFiles([f('faire.csv')])).toEqual({ file: f('faire.csv'), photos: null, error: null });
+  });
+
+  it('sends a zip dropped with a file as the photos', () => {
+    const picked = pickDroppedFiles([f('photos.zip'), f('faire.CSV')]);
+    expect(picked.file?.name).toBe('faire.CSV');
+    expect(picked.photos?.name).toBe('photos.zip');
+    expect(picked.error).toBeNull();
+  });
+
+  it('accepts Excel and PDF files', () => {
+    expect(pickDroppedFiles([f('sheet.xlsx')]).file?.name).toBe('sheet.xlsx');
+    expect(pickDroppedFiles([f('order.pdf')]).file?.name).toBe('order.pdf');
+  });
+
+  it('asks for the file when only a zip was dropped', () => {
+    const picked = pickDroppedFiles([f('photos.zip')]);
+    expect(picked.file).toBeNull();
+    expect(picked.error).toMatch(/along with the zip/);
+  });
+
+  it('asks for one file at a time', () => {
+    expect(pickDroppedFiles([f('a.csv'), f('b.csv')]).error).toMatch(/one vendor file at a time/i);
+  });
+
+  it('refuses a type it cannot read', () => {
+    expect(pickDroppedFiles([f('notes.docx')]).error).toMatch(/CSV, Excel \(\.xlsx\) and PDF/);
+  });
+
+  it('has nothing to say about an empty drop', () => {
+    expect(pickDroppedFiles([])).toEqual({ file: null, photos: null, error: null });
   });
 });

@@ -8,6 +8,11 @@
 // the same shape as its accounts-payable vendor list. The link exists so the two
 // can be reconciled where the merchant maintains both.
 //
+// This is also the one place a vendor file comes in (a Faire export, a line sheet,
+// an order). A drop zone on top and each vendor's Upload button open the same
+// import dialog, and the orders it creates show under Incoming orders until they
+// are received.
+//
 // Two behaviours the API forces on this screen, both handled in purchasing.ts:
 //   * Deleting deactivates. There is no hard delete, and the response is a 200
 //     carrying the updated object rather than a 204.
@@ -42,21 +47,16 @@ import {
   Tooltip,
   Typography
 } from '@mui/material';
-import { IconPlus, IconRefresh, IconTrash, IconUpload } from '@tabler/icons-react';
+import { IconCloudUpload, IconPlus, IconRefresh, IconTrash, IconUpload } from '@tabler/icons-react';
+import { useDropzone } from 'react-dropzone';
 
 import MainCard from 'ui-component/cards/MainCard';
 
+import IncomingOrders from './IncomingOrders';
 import RuleProposalsReview from './RuleProposalsReview';
+import VendorImportDialog from './VendorImportDialog';
 
-import {
-  CatalogImportResult,
-  Supplier,
-  createSupplier,
-  deactivateSupplier,
-  importSupplierCatalog,
-  listSuppliers,
-  updateSupplier
-} from 'api/inventoryPurchasing.api';
+import { Supplier, createSupplier, deactivateSupplier, listSuppliers, updateSupplier } from 'api/inventoryPurchasing.api';
 
 import {
   describeOpenPos,
@@ -76,6 +76,7 @@ import {
   type ReorderPolicy,
   type VendorRulesDraft
 } from './vendorRules';
+import { describeCommitResult, pickDroppedFiles, type VendorCommitResult } from './vendorImport';
 
 interface SupplierDraft extends VendorRulesDraft {
   name: string;
@@ -120,7 +121,10 @@ export default function Suppliers() {
   const [editing, setEditing] = useState<Supplier | null>(null);
   const [draft, setDraft] = useState<SupplierDraft>(emptyDraft());
   const [formOpen, setFormOpen] = useState(false);
-  const [importResult, setImportResult] = useState<CatalogImportResult | null>(null);
+  // The file import. `supplier` is set by a vendor's own Upload button and left
+  // null by the drop zone, where the file names its vendors itself.
+  const [importTarget, setImportTarget] = useState<{ file: File; photos: File | null; supplier: Supplier | null } | null>(null);
+  const [incomingKey, setIncomingKey] = useState(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -215,25 +219,71 @@ export default function Suppliers() {
     }
   };
 
-  const uploadCatalog = async (supplier: Supplier, file: File) => {
-    setBusy(true);
-    setError(null);
-    setImportResult(null);
-    try {
-      const result = await importSupplierCatalog(supplier.id, file);
-      setImportResult(result);
-      setNotice(
-        `${supplier.name}: ${result.variants_created} variant(s) created, ${result.variants_updated} updated from ${result.rows} row(s).`
-      );
-    } catch (err) {
-      setError(describePurchasingError(err));
-    } finally {
-      setBusy(false);
+  const onDrop = useCallback((accepted: File[]) => {
+    const picked = pickDroppedFiles(accepted);
+    if (picked.error) {
+      setError(picked.error);
+      return;
     }
+    if (picked.file) {
+      setError(null);
+      setImportTarget({ file: picked.file, photos: picked.photos, supplier: null });
+    }
+  }, []);
+
+  const dropzone = useDropzone({
+    onDrop,
+    multiple: true,
+    noClick: false,
+    // A rejected type is explained by pickDroppedFiles, so accept anything here.
+    disabled: busy
+  });
+
+  const startVendorUpload = (supplier: Supplier, files: File[]) => {
+    const picked = pickDroppedFiles(files);
+    if (picked.error) {
+      setError(picked.error);
+      return;
+    }
+    if (picked.file) {
+      setError(null);
+      setImportTarget({ file: picked.file, photos: picked.photos, supplier });
+    }
+  };
+
+  const onImported = (result: VendorCommitResult) => {
+    setNotice(describeCommitResult(result));
+    setIncomingKey((key) => key + 1);
   };
 
   return (
     <Stack spacing={2}>
+      <Box
+        {...dropzone.getRootProps()}
+        sx={{
+          border: 2,
+          borderStyle: 'dashed',
+          borderColor: dropzone.isDragActive ? 'primary.main' : 'divider',
+          bgcolor: dropzone.isDragActive ? 'action.hover' : 'transparent',
+          borderRadius: 2,
+          p: 3,
+          textAlign: 'center',
+          cursor: busy ? 'default' : 'pointer'
+        }}
+      >
+        <input {...dropzone.getInputProps()} aria-label="Drop a vendor file" />
+        <Stack alignItems="center" spacing={0.5}>
+          <IconCloudUpload size={28} />
+          <Typography variant="subtitle1">Drop a vendor file here</Typography>
+          <Typography variant="caption" color="text.secondary">
+            A Faire export, a line sheet, or an order (CSV, Excel or PDF). Add a zip of photos beside it if you have one. Nothing is saved
+            until you confirm.
+          </Typography>
+        </Stack>
+      </Box>
+
+      <IncomingOrders refreshKey={incomingKey} />
+
       <MainCard
         title="Vendors"
         secondary={
@@ -271,17 +321,6 @@ export default function Suppliers() {
           {notice && (
             <Alert severity="success" onClose={() => setNotice(null)}>
               {notice}
-            </Alert>
-          )}
-
-          {importResult && importResult.errors.length > 0 && (
-            <Alert severity="warning" onClose={() => setImportResult(null)}>
-              {importResult.errors.length} row(s) were skipped:{' '}
-              {importResult.errors
-                .slice(0, 3)
-                .map((row) => `row ${row.row} (${row.field}): ${row.message}`)
-                .join('; ')}
-              {importResult.errors.length > 3 ? ' …' : ''}
             </Alert>
           )}
 
@@ -349,16 +388,17 @@ export default function Suppliers() {
                         <Button size="small" onClick={() => openEdit(supplier)} disabled={busy}>
                           Edit
                         </Button>
-                        <Tooltip title="Import a line sheet (CSV). Adds styles and variants; never overwrites a real landed cost.">
+                        <Tooltip title="Upload a file from this vendor (CSV, Excel or PDF). You see a preview first, and no price is overwritten.">
                           <IconButton size="small" component="label" disabled={busy}>
                             <IconUpload size={16} />
                             <input
                               hidden
                               type="file"
-                              accept=".csv,text/csv"
+                              multiple
+                              accept=".csv,.xlsx,.pdf,.zip,text/csv"
                               onChange={(event) => {
-                                const file = event.target.files?.[0];
-                                if (file) uploadCatalog(supplier, file);
+                                const files = Array.from(event.target.files ?? []);
+                                if (files.length > 0) startVendorUpload(supplier, files);
                                 // Clear so re-picking the same file fires again.
                                 event.target.value = '';
                               }}
@@ -381,6 +421,19 @@ export default function Suppliers() {
           </TableContainer>
         </Stack>
       </MainCard>
+
+      <VendorImportDialog
+        open={importTarget !== null}
+        file={importTarget?.file ?? null}
+        photos={importTarget?.photos ?? null}
+        supplier={importTarget?.supplier ?? null}
+        onClose={(imported) => {
+          setImportTarget(null);
+          // New vendors may have been created, and the open-order counts moved.
+          if (imported) load();
+        }}
+        onImported={onImported}
+      />
 
       <Dialog open={formOpen} onClose={() => setFormOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{editing ? `Edit ${editing.name}` : 'Add vendor'}</DialogTitle>

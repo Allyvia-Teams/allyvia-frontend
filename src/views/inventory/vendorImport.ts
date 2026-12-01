@@ -336,6 +336,66 @@ export const receiveAllPayload = (po: ReceivableOrder): ReceivePayload => ({
   lines: (po.lines ?? []).map((line) => ({ line_id: line.id, qty: lineOutstanding(line) })).filter((line) => line.qty > 0)
 });
 
+export interface ReceivedLabelLine {
+  itemId: number;
+  name: string;
+  sku: string;
+  quantity: number;
+}
+
+/**
+ * What to offer to print labels for after a receipt: one entry per PO line that
+ * arrived in THIS delivery, at the quantity that arrived. The barcode is not on a
+ * PO line, so the caller looks it up by `itemId`.
+ */
+export const receivedLabelLines = (result: {
+  lines: Array<{ id: string; inventory_item_id: number; name: string; sku: string | null }>;
+  received_now: Array<{ line_id: string; delta: number }>;
+}): ReceivedLabelLine[] => {
+  const arrived = new Map<string, number>();
+  (result.received_now ?? []).forEach((move) => arrived.set(move.line_id, (arrived.get(move.line_id) ?? 0) + move.delta));
+  return (result.lines ?? [])
+    .filter((line) => (arrived.get(line.id) ?? 0) > 0)
+    .map((line) => ({ itemId: line.inventory_item_id, name: line.name, sku: line.sku ?? '', quantity: arrived.get(line.id) as number }));
+};
+
+// ---------------------------------------------------------------------------
+// Dropped files
+// ---------------------------------------------------------------------------
+
+export interface DroppedFiles {
+  file: File | null;
+  /** A Faire photos zip dropped beside the CSV. */
+  photos: File | null;
+  error: string | null;
+}
+
+const extensionOf = (name: string): string => name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? '';
+
+/** Sort what was dropped into the vendor file and an optional photos zip. */
+export const pickDroppedFiles = (files: File[]): DroppedFiles => {
+  const dropped = files ?? [];
+  if (dropped.length === 0) return { file: null, photos: null, error: null };
+
+  const zips = dropped.filter((item) => extensionOf(item.name) === 'zip');
+  const others = dropped.filter((item) => extensionOf(item.name) !== 'zip');
+
+  if (others.length === 0) {
+    return {
+      file: null,
+      photos: null,
+      error: 'Drop the CSV, Excel file or PDF along with the zip. A zip of photos on its own cannot be imported.'
+    };
+  }
+  if (others.length > 1 || zips.length > 1) {
+    return { file: null, photos: null, error: 'Drop one vendor file at a time, with an optional zip of photos.' };
+  }
+  if (!['csv', 'xlsx', 'pdf'].includes(extensionOf(others[0].name))) {
+    return { file: null, photos: null, error: 'We can read CSV, Excel (.xlsx) and PDF files.' };
+  }
+  return { file: others[0], photos: zips[0] ?? null, error: null };
+};
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
