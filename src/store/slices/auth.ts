@@ -3,6 +3,13 @@ import axiosServices from 'utils/axios';
 import { jwtDecode } from 'jwt-decode';
 import { getAccessToken, getRefreshToken, setTokens, clearAllAuthStorage, setRoleId, clearRoleId } from 'utils/authStorage';
 import { clearKioskSession } from 'store/kioskSlice';
+import {
+  clearAdminSession,
+  readAdminSession,
+  restoreAdminSession,
+  restoreIfImpersonationExpired,
+  flagImpersonationEnded
+} from 'features/impersonation/session';
 
 // Prefer "member" (case-insensitive). Fallback to the first role.
 const pickDefaultRole = (roles: any[]) => roles?.find((r) => String(r.role_type).toLowerCase() === 'member') || roles?.[0] || null;
@@ -81,7 +88,32 @@ async function fetchUserData() {
   }
 }
 
+// `failed`: storage was unusable, as opposed to simply holding no session.
+interface InitializeResult {
+  isAuthenticated: boolean;
+  user?: User;
+  roles?: Role[];
+  failed?: boolean;
+}
+
 export const initializeAuth = createAsyncThunk('auth/initialize', async (_, { rejectWithValue }) => {
+  // An impersonation whose hour ran out while the tab was closed: restore the
+  // superuser before trying tokens that can no longer work.
+  restoreIfImpersonationExpired();
+
+  let result = await initializeFromStorage();
+  // The impersonation tokens were refused for any other reason (revoked by a
+  // stop in another tab, say). clearAllAuthStorage leaves the parked session
+  // alone, so the superuser's own can still be tried.
+  if (!result.isAuthenticated && readAdminSession() && restoreAdminSession()) {
+    flagImpersonationEnded();
+    result = await initializeFromStorage();
+  }
+  if (result.failed) return rejectWithValue('Authentication failed');
+  return result;
+});
+
+async function initializeFromStorage(): Promise<InitializeResult> {
   try {
     const accessToken = getAccessToken();
     const refreshToken = getRefreshToken();
@@ -133,9 +165,9 @@ export const initializeAuth = createAsyncThunk('auth/initialize', async (_, { re
   } catch {
     clearAllAuthStorage();
     delete axiosServices.defaults.headers.common.Authorization;
-    return rejectWithValue('Authentication failed');
+    return { isAuthenticated: false, failed: true };
   }
-});
+}
 
 export const registerAsync = createAsyncThunk(
   'auth/register',
@@ -440,10 +472,18 @@ export const logoutAsync = createAsyncThunk('auth/logout', async (_, { dispatch 
     // answers 204, so this stays correct through the planned move to the
     // cookie flow (docs/adr-refresh-token-storage.md in the backend repo).
     const refresh = getRefreshToken();
+    // Signing out from inside an impersonation closes it (audit row) and ends
+    // the superuser's own session too: "sign out" means nobody stays signed in.
+    const admin = readAdminSession();
+    if (admin) {
+      await axiosServices.post('/auth/impersonate/stop/', refresh ? { refresh } : {}).catch(() => {});
+      await axiosServices.post('/auth/logout/', { refresh: admin.refresh }).catch(() => {});
+    }
     await axiosServices.post('/auth/logout/', refresh ? { refresh } : {});
   } catch {
     // Best-effort: ignore network errors
   }
+  clearAdminSession();
   clearAllAuthStorage();
   // An unlocked kiosk must not outlive the account it runs under: the next
   // person to sign in on this browser would skip the PIN.

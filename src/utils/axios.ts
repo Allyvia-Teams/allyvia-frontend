@@ -6,6 +6,7 @@ import { fetchQBConnectionStatus } from 'store/slices/integrations';
 import { clearKioskSession } from 'store/kioskSlice';
 import { isKioskSessionActive } from 'store/selectors/effectiveRole';
 import { isKioskSessionExpiredError, kioskRoleIdHeader, scopeLocationForRole } from './kioskRequest';
+import { endExpiredImpersonation } from 'features/impersonation/session';
 
 // ALL-52: the mock API is a 22KB development fixture. It was statically
 // imported here, and the ticket expects it to be lazy-loaded behind the env
@@ -190,6 +191,9 @@ axiosServices.interceptors.response.use(
     if (error.response?.status === 401 && !originalRequest._retry && !isOnAuthPage) {
       if (retryCount >= MAX_RETRY_ATTEMPTS) {
         retryCount = 0;
+        // An impersonation that stops refreshing hands the superuser their own
+        // session back rather than signing them out.
+        if (endExpiredImpersonation()) return Promise.reject(error);
         clearTokens();
         // Dispatch logout and let AuthGuard handle redirect via React Router
         store.dispatch(logoutAsync());
@@ -244,6 +248,9 @@ axiosServices.interceptors.response.use(
         return axiosServices(originalRequest);
       } catch (refreshError) {
         processQueue(refreshError, null);
+        // The impersonation session hit its one-hour end (or was revoked):
+        // back to the superuser's own session, not to the sign-in page.
+        if (endExpiredImpersonation()) return Promise.reject(refreshError);
         clearTokens();
         // Dispatch logout and let AuthGuard handle redirect via React Router
         store.dispatch(logoutAsync());

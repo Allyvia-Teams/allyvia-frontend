@@ -12,6 +12,7 @@ import { queryClient } from 'utils/queryClient';
 
 import ThemeCustomization from 'themes';
 import BrandThemeSync from 'ui-component/BrandThemeSync';
+import ImpersonationBanner, { ImpersonationEndedNotice } from 'features/impersonation/ImpersonationBanner';
 
 // import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { useDispatch } from 'store';
@@ -36,6 +37,9 @@ export default function App() {
               {/* <ReactQueryDevtools initialIsOpen={false} /> */}
               <RouterProvider router={router} />
               <Snackbar />
+              {/* Outside the router: shown on every route, including the sign-in and kiosk layouts. */}
+              <ImpersonationBanner />
+              <ImpersonationEndedNotice />
             </Notistack>
           </QueryClientProvider>
         </NavigationScroll>
