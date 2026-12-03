@@ -16,6 +16,8 @@ export interface UserSettingsProfile {
   phone: string | null;
   avatar_url: string | null;
   email_verified: boolean;
+  /** Platform staff. Gates the impersonation control; the backend enforces it. */
+  is_superuser?: boolean;
   created_at: string;
   preferences: UserPreferences;
 }

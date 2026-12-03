@@ -36,6 +36,7 @@ import InstagramCard from 'features/social/InstagramCard';
 import { settingsTabsFor, shouldStripTabParam, type TabValue } from './tabs';
 import ExcludedDays from './ExcludedDays';
 import StoreRulesSettings from './StoreRulesSettings';
+import ImpersonateUserCard from 'features/impersonation/ImpersonateUserCard';
 
 export default function SettingsPage() {
   const { isInitialized, isLoggedIn } = useSelector((state) => state.auth);
@@ -123,6 +124,8 @@ export default function SettingsPage() {
           {isAdmin && <BusinessInfo companyId={companyId} />}
           {isAdmin && <MarketplaceListing companyId={companyId} />}
           {isAdmin && <TeamPermissions companyId={companyId} />}
+          {/* Renders nothing unless the profile says is_superuser. */}
+          <ImpersonateUserCard />
         </Stack>
       )}
 

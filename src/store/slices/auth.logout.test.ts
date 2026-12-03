@@ -120,3 +120,34 @@ describe('logoutAsync ends the kiosk session', () => {
     }
   });
 });
+
+/**
+ * Signing out from inside an impersonation signs everybody out: the
+ * impersonation is closed (audit row) and both refresh tokens are revoked, and
+ * the parked superuser session does not linger in localStorage.
+ */
+describe('logoutAsync while impersonating', () => {
+  it('stops the impersonation, revokes both refresh tokens and drops the parked session', async () => {
+    const data = new Map<string, string>([['adminSession', JSON.stringify({ access: 'admin-access', refresh: 'admin-refresh' })]]);
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+      removeItem: (k: string) => void data.delete(k)
+    });
+    try {
+      getRefreshToken.mockReturnValue('imp-refresh');
+
+      await logoutAsync()(vi.fn(), vi.fn(), undefined);
+
+      expect(post.mock.calls).toEqual([
+        ['/auth/impersonate/stop/', { refresh: 'imp-refresh' }],
+        ['/auth/logout/', { refresh: 'admin-refresh' }],
+        ['/auth/logout/', { refresh: 'imp-refresh' }]
+      ]);
+      expect(data.has('adminSession')).toBe(false);
+      expect(clearAllAuthStorage).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
