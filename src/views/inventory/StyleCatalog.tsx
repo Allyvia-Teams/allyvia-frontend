@@ -11,7 +11,7 @@
 // metadataOnly here, because stock changes must be ledger movements
 // (StockAdjustDialog), not silent overwrites of quantity_on_hand.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Alert,
@@ -30,6 +30,7 @@ import {
   TableCell,
   TableContainer,
   TableHead,
+  TablePagination,
   TableRow,
   TextField,
   Tooltip,
@@ -41,9 +42,24 @@ import MainCard from 'ui-component/cards/MainCard';
 import { InventoryCSVImportModal, InventoryDetailsModal, InventoryModal, InventoryStats } from 'ui-component/inventory';
 
 import { useDispatch, useSelector } from 'store';
-import { fetchInventoryItems, fetchInventorySummary } from 'store/slices/inventory';
+import { fetchInventorySummary } from 'store/slices/inventory';
 import { getItemDetails } from 'api/inventory.api';
-import { ItemStockResponse, Location, Product, ProductVariant, getItemStock, listLocations, listProducts } from 'api/inventoryStock.api';
+import {
+  ItemStockResponse,
+  Location,
+  Product,
+  ProductVariant,
+  getItemStock,
+  listLocations,
+  listProductsPage
+} from 'api/inventoryStock.api';
+import {
+  STYLES_DEFAULT_PAGE_SIZE,
+  STYLES_MAX_PAGE_SIZE,
+  STYLES_PAGE_SIZE_OPTIONS,
+  fetchPagesInSequence,
+  pageRangeLabel
+} from 'api/inventoryPaging';
 import type { InventoryItem } from 'types/inventory';
 import { downloadInventoryTableCsv } from 'utils/reports/inventory/exportInventoryCsv';
 import { downloadInventoryPdf } from 'utils/reports/inventory/inventoryPdfReport';
@@ -68,12 +84,23 @@ export default function StyleCatalog() {
   const { currentRole } = useSelector((state) => state.auth);
   const uploadStatus = useSelector((state) => state.inventory.uploadStatus);
 
+  // ONE page of styles, searched on the server (GET /inventory/products/ with
+  // page/page_size, backend #319). It used to load every style in one
+  // response, which took 28 s for Foxfire's ~2,000 and timed out.
   const [products, setProducts] = useState<Product[]>([]);
+  const [totalStyles, setTotalStyles] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(STYLES_DEFAULT_PAGE_SIZE);
   const [locations, setLocations] = useState<Location[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // The workspace header's scan field lands here as ?q=; it seeds the search once.
   const [search, setSearch] = useState(() => (searchParams.get('q') ?? '').trim());
+  // What the server is asked for: the search box after a pause in typing.
+  const [query, setQuery] = useState(search.trim());
+  const [exportProgress, setExportProgress] = useState<string | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const loadAbortRef = useRef<AbortController | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [detailStyle, setDetailStyle] = useState<Product | null>(null);
@@ -93,38 +120,69 @@ export default function StyleCatalog() {
   const [modalItem, setModalItem] = useState<InventoryItem | null>(null);
   const [itemError, setItemError] = useState<string | null>(null);
 
+  // Search goes to the server after a pause in typing, from page 1.
+  useEffect(() => {
+    const next = search.trim();
+    if (next === query) return undefined;
+    const timer = setTimeout(() => {
+      setQuery(next);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search, query]);
+
   const load = useCallback(async () => {
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     setLoading(true);
     try {
-      const [productRows, locationRows] = await Promise.all([listProducts({ search: search || undefined }), listLocations()]);
-      setProducts(productRows);
-      setLocations(locationRows);
+      const response = await listProductsPage({ page, pageSize, search: query || undefined }, controller.signal);
+      if (controller.signal.aborted) return;
+      setProducts(response.items);
+      setTotalStyles(response.pagination.total_items);
+      // Asking past the end (the search narrowed, a style was deleted) gets the
+      // server's last page; follow it rather than show an empty table.
+      if (response.pagination.current_page !== page && response.items.length > 0) setPage(response.pagination.current_page);
       setError(null);
     } catch {
+      if (controller.signal.aborted) return;
       setError('Could not load the style catalogue.');
     } finally {
-      setLoading(false);
+      if (loadAbortRef.current === controller) setLoading(false);
     }
-  }, [search]);
+  }, [page, pageSize, query]);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  // The stats strip reads state.inventory (items + summary), exactly as the flat
-  // table fed it; the fetches live here now that this page is its home.
+  useEffect(() => {
+    let cancelled = false;
+    listLocations()
+      .then((rows) => {
+        if (!cancelled) setLocations(rows);
+      })
+      .catch(() => {
+        // The ledger and adjust dialog fall back to the company default.
+      });
+    return () => {
+      cancelled = true;
+      loadAbortRef.current?.abort();
+      exportAbortRef.current?.abort();
+    };
+  }, []);
+
+  // The stats strip needs only the summary: its tiles come from the server's
+  // totals. This page used to start the whole-catalogue item walk too, which
+  // fired every page of GET /inventory/ alongside the style list.
   const refreshStats = useCallback(() => {
-    dispatch(fetchInventoryItems() as any);
     dispatch(fetchInventorySummary() as any);
   }, [dispatch]);
 
-  // On mount: reuse a walk already running for this company, and stop it if the
-  // page is left first (U10 — it used to run on into the next page).
   useEffect(() => {
-    const walk = dispatch(fetchInventoryItems({ reuseInFlight: true }) as any);
-    dispatch(fetchInventorySummary() as any);
-    return () => walk?.abort?.();
-  }, [dispatch]);
+    refreshStats();
+  }, [refreshStats]);
 
   // A finished CSV import changes both the catalogue and the stats.
   useEffect(() => {
@@ -194,15 +252,41 @@ export default function StyleCatalog() {
   }, [refreshKey, selected, loadStock]);
 
   // ---------------------------------------------------------------------------
-  // Export: the catalogue's CURRENT FILTERED VIEW, flattened to variants.
-  // filterStyles mirrors the server's search fields, so re-applying it here keeps
-  // the export honest even while a search request is still in flight.
+  // Export: the catalogue's CURRENT FILTERED VIEW (every page of it), flattened
+  // to variants. Pages are fetched one after another, only when asked for.
+  // filterStyles mirrors the server's search fields; re-applying it keeps the
+  // export to exactly what the server matched for the search shown.
   // ---------------------------------------------------------------------------
-  const filteredStyles = useMemo(() => filterStyles(products, search), [products, search]);
+  const loadAllMatchingStyles = async (): Promise<Product[] | null> => {
+    exportAbortRef.current?.abort();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    setExportProgress('Preparing export…');
+    try {
+      const all = await fetchPagesInSequence({
+        fetchPage: (n) => listProductsPage({ page: n, pageSize: STYLES_MAX_PAGE_SIZE, search: query || undefined }, controller.signal),
+        signal: controller.signal,
+        onProgress: (loaded, total) =>
+          setExportProgress(`Preparing export: ${loaded.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} styles…`)
+      });
+      return filterStyles(all, query);
+    } catch {
+      if (!controller.signal.aborted) setError('Could not load the styles to export.');
+      return null;
+    } finally {
+      if (exportAbortRef.current === controller) {
+        exportAbortRef.current = null;
+        setExportProgress(null);
+      }
+    }
+  };
 
   const closeExport = () => setExportAnchorEl(null);
 
-  const handleExportCsv = () => {
+  const handleExportCsv = async () => {
+    closeExport();
+    const filteredStyles = await loadAllMatchingStyles();
+    if (!filteredStyles) return;
     const rows = flattenStylesToExportRows(filteredStyles);
     const filename = `catalogue_${new Date().toISOString().slice(0, 10)}.csv`;
     if (rows.length === 0) {
@@ -214,23 +298,25 @@ export default function StyleCatalog() {
       // shape adaptation, not a lie — every key it prefers is present.
       downloadInventoryTableCsv(filename, rows as unknown as InventoryItem[]);
     }
-    closeExport();
   };
 
   const handleExportPdf = async () => {
+    closeExport();
+    const filteredStyles = await loadAllMatchingStyles();
+    if (!filteredStyles) return;
     try {
       const logoDataUrl = await loadLogoAsDataUrl(logoUrl as unknown as string).catch(() => undefined);
       const { kpis, categories, alerts } = buildCataloguePdfData(filteredStyles);
       await downloadInventoryPdf({
         title: 'Catalogue Report',
-        subtitle: `Generated on ${new Date().toLocaleDateString()}${search.trim() ? ` — filtered: “${search.trim()}”` : ''}`,
+        subtitle: `Generated on ${new Date().toLocaleDateString()}${query ? ` — filtered: “${query}”` : ''}`,
         kpis,
         categories,
         alerts,
         logoDataUrl
       });
-    } finally {
-      closeExport();
+    } catch {
+      setError('Could not build the catalogue PDF.');
     }
   };
 
@@ -285,7 +371,7 @@ export default function StyleCatalog() {
               Import CSV
             </Button>
             <Tooltip title="Export the current filtered view">
-              <IconButton size="small" onClick={(event) => setExportAnchorEl(event.currentTarget)}>
+              <IconButton size="small" disabled={Boolean(exportProgress)} onClick={(event) => setExportAnchorEl(event.currentTarget)}>
                 <IconDownload size={18} />
               </IconButton>
             </Tooltip>
@@ -306,6 +392,11 @@ export default function StyleCatalog() {
           />
 
           {error && <Alert severity="error">{error}</Alert>}
+          {exportProgress && (
+            <Typography variant="body2" color="text.secondary" role="status">
+              {exportProgress}
+            </Typography>
+          )}
 
           <TableContainer sx={{ overflowX: 'auto' }}>
             <Table size="small">
@@ -322,12 +413,13 @@ export default function StyleCatalog() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {products.length === 0 && !loading && (
+                {products.length === 0 && !loading && !error && (
                   <TableRow>
                     <TableCell colSpan={8}>
                       <Typography variant="body2" color="text.secondary">
-                        No styles yet. Existing items were grouped into styles by the backfill; create a new style to build a size × colour
-                        matrix.
+                        {query
+                          ? `No styles match “${query}”.`
+                          : 'No styles yet. Existing items were grouped into styles by the backfill; create a new style to build a size × colour matrix.'}
                       </Typography>
                     </TableCell>
                   </TableRow>
@@ -381,6 +473,25 @@ export default function StyleCatalog() {
               </TableBody>
             </Table>
           </TableContainer>
+          <TablePagination
+            component="div"
+            count={totalStyles}
+            page={Math.max(0, page - 1)}
+            rowsPerPage={pageSize}
+            rowsPerPageOptions={STYLES_PAGE_SIZE_OPTIONS}
+            onPageChange={(_event, next) => {
+              setExpanded(null);
+              setPage(next + 1);
+            }}
+            onRowsPerPageChange={(event) => {
+              setExpanded(null);
+              setPageSize(Number(event.target.value));
+              setPage(1);
+            }}
+            labelDisplayedRows={() =>
+              pageRangeLabel({ current_page: page, page_size: pageSize, total_items: totalStyles }, products.length) ?? ''
+            }
+          />
         </Stack>
       </MainCard>
 

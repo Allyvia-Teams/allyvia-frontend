@@ -9,10 +9,10 @@ import {
   getItemByBarcode as apiGetItemByBarcode,
   uploadCsvV1,
   downloadCsvTemplateV1,
-  getInventoryItems
+  getInventoryItemsPage
 } from 'api/inventory.api';
+import { DEFAULT_ITEMS_QUERY, InventoryItemsQuery } from 'api/inventoryPaging';
 import { InventoryItem, InventorySummary, InventoryTrend } from 'types/inventory';
-import { walkAllPages } from './inventoryWalk';
 
 // Use InventoryItem directly from types/inventory.ts
 export type Item = InventoryItem & {
@@ -57,18 +57,17 @@ interface InventoryState {
   uploadStatus: 'idle' | 'uploading' | 'success' | 'error';
   uploadResult: any | null;
   /**
-   * The All Items walk (see inventoryWalk.ts). `itemsWalkRequestId` is the
-   * LATEST walk started and is never cleared: only that walk may write the
-   * list, so an older walk finishing late cannot overwrite a newer one.
-   * `itemsWalking` says whether it is still running (a page-mount dispatch
-   * for the same company then reuses it rather than starting a second).
-   * `itemsCompanyId` is the company whose rows `items` holds, and `itemsTotal`
-   * the catalogue size the backend reported, so the page can say when it is
-   * showing only part of it.
+   * The Items view's page. `items` holds ONE server page, never the whole
+   * catalogue: `itemsQuery` is what was asked for (page, size, search,
+   * filters, sort) and `pagination` what the server answered.
+   * `itemsRequestId` is the LATEST request and is never cleared: only that
+   * request may write the list, so a slower earlier one (a search typed a
+   * moment ago) cannot overwrite it. `itemsCompanyId` is the company whose rows
+   * `items` holds, and `itemsTotal` the number of rows matching the query.
    */
-  itemsWalkRequestId: string | null;
-  itemsWalking: boolean;
-  itemsWalkCompanyId: string | null;
+  itemsQuery: InventoryItemsQuery;
+  itemsRequestId: string | null;
+  itemsLoading: boolean;
   itemsCompanyId: string | null;
   itemsTotal: number;
 }
@@ -93,22 +92,16 @@ const initialState: InventoryState = {
   uploadProgress: 0,
   uploadStatus: 'idle',
   uploadResult: null,
-  itemsWalkRequestId: null,
-  itemsWalking: false,
-  itemsWalkCompanyId: null,
+  itemsQuery: DEFAULT_ITEMS_QUERY,
+  itemsRequestId: null,
+  itemsLoading: false,
   itemsCompanyId: null,
   itemsTotal: 0
 };
 
 // Legacy thunk removed - using enhanced thunks only
 
-// Backend caps page_size at 100; load every page so the table can paginate
-// client-side. HOW the pages come in lives in inventoryWalk.ts: page 1 first
-// (published straight away through `itemsFirstPageLoaded`), the rest in
-// parallel, stopping when the page that asked for them unmounts (abort()).
-const INVENTORY_FETCH_PAGE_SIZE = 100;
-
-type LegacyInventoryPage = Awaited<ReturnType<typeof getInventoryItems>>;
+type LegacyInventoryPage = Awaited<ReturnType<typeof getInventoryItemsPage>>;
 type LegacyInventoryItem = LegacyInventoryPage['items'][number];
 
 const selectedCompanyOf = (state: any): string | undefined => state.auth?.currentRole?.company_id;
@@ -120,69 +113,52 @@ interface FetchInventoryItemsResult {
 }
 
 /**
- * `reuseInFlight` is for a page's on-mount load: if a walk for this company is
- * already running, wait for that one instead of starting a second. Every other
- * dispatch (Refresh, after an add, edit, delete or stock adjust) starts a fresh
- * walk, so a change made a moment ago is never missed; the walk it supersedes
- * finishes in the background and its result is ignored.
+ * Changes to the Items query. Whatever is not given keeps its current value,
+ * so a bare `fetchInventoryItems()` (Refresh, or after an add, edit, delete,
+ * stock adjust or import) reloads the page the merchant is looking at.
  */
-export type FetchInventoryItemsArg = { reuseInFlight?: boolean } | void;
+export type FetchInventoryItemsArg = Partial<InventoryItemsQuery> | void;
 
+/** The query a dispatch will run: the stored one with `arg` applied. */
+const nextQuery = (state: any, arg: FetchInventoryItemsArg): InventoryItemsQuery => ({
+  ...((state.inventory as InventoryState | undefined)?.itemsQuery ?? DEFAULT_ITEMS_QUERY),
+  ...(arg || {})
+});
+
+/**
+ * ONE page of GET /inventory/, searched, filtered and sorted on the server.
+ *
+ * This used to walk every page into the store so the table could search and
+ * paginate client-side. For Foxfire (~7,600 visible items) that was 77
+ * requests on opening the view, each queued behind the others for 2-14 s.
+ */
 export const fetchInventoryItems = createAsyncThunk<
   FetchInventoryItemsResult,
   FetchInventoryItemsArg,
-  { pendingMeta: { companyId: string | null } }
+  { pendingMeta: { companyId: string | null; query: InventoryItemsQuery } }
 >(
   'inventory/fetchItems',
-  async (_arg, { getState, dispatch, signal, requestId }) => {
-    const selectedCompanyId = selectedCompanyOf(getState());
+  async (arg, { getState, signal }) => {
+    const state = getState();
+    const selectedCompanyId = selectedCompanyOf(state);
 
     if (!selectedCompanyId) {
       throw new Error('No company selected');
     }
 
-    const { items: allItems, totalItems } = await walkAllPages<LegacyInventoryItem>({
-      fetchPage: (page) => getInventoryItems(selectedCompanyId, page, INVENTORY_FETCH_PAGE_SIZE),
-      signal,
-      onFirstPage: (first) =>
-        dispatch(
-          inventorySlice.actions.itemsFirstPageLoaded({
-            requestId,
-            companyId: selectedCompanyId,
-            items: first.items,
-            totalItems: first.pagination.total_items
-          })
-        )
-    });
-
-    return {
-      companyId: selectedCompanyId,
-      items: allItems,
-      pagination: {
-        current_page: 1,
-        total_pages: 1,
-        total_items: totalItems,
-        page_size: allItems.length || INVENTORY_FETCH_PAGE_SIZE,
-        has_next: false,
-        has_previous: false
-      }
-    };
+    const response = await getInventoryItemsPage(selectedCompanyId, nextQuery(state, arg), signal);
+    return { companyId: selectedCompanyId, items: response.items, pagination: response.pagination };
   },
   {
-    // One walk per company at a time. The AuthGuard used to remount every page
-    // on navigation, which started a second 60-page walk beside the first.
-    condition: (arg, { getState }) => {
-      if (!arg?.reuseInFlight) return true;
-      const state = getState() as any;
-      const inventory = state.inventory as InventoryState | undefined;
-      return !(inventory?.itemsWalking && inventory.itemsWalkCompanyId === selectedCompanyOf(state));
-    },
-    getPendingMeta: (_base, { getState }) => ({ companyId: selectedCompanyOf(getState()) ?? null })
+    getPendingMeta: ({ arg }, { getState }) => ({
+      companyId: selectedCompanyOf(getState()) ?? null,
+      query: nextQuery(getState(), arg)
+    })
   }
 );
 
 /** Map a backend row to the store's Item (unchanged from the old fulfilled reducer). */
-function toItem(legacyItem: LegacyInventoryItem): Item {
+export function toItem(legacyItem: LegacyInventoryItem): Item {
   const unitPrice = parseFloat(legacyItem.unit_price || '0');
   const costPrice = parseFloat(legacyItem.cost_price || '0');
   const value = legacyItem.quantity_on_hand * unitPrice;
@@ -380,23 +356,6 @@ const inventorySlice = createSlice({
     setPageSize: (state, action: PayloadAction<number>) => {
       state.pagination.page_size = action.payload;
       state.pagination.current_page = 1;
-    },
-    /**
-     * Page 1 of a walk, shown before the rest arrive — but only when the table
-     * has nothing for this company yet. On a revisit the previous full list
-     * stays on screen until the refreshed one replaces it, rather than
-     * shrinking to 100 rows and growing back.
-     */
-    itemsFirstPageLoaded: (
-      state,
-      action: PayloadAction<{ requestId: string; companyId: string; items: LegacyInventoryItem[]; totalItems: number }>
-    ) => {
-      const { requestId, companyId, items, totalItems } = action.payload;
-      if (!state.itemsWalking || state.itemsWalkRequestId !== requestId) return;
-      state.itemsTotal = totalItems;
-      if (state.itemsCompanyId === companyId && state.items.length > 0) return;
-      state.items = items.map(toItem);
-      state.itemsCompanyId = companyId;
     }
   },
   extraReducers: (builder) => {
@@ -405,30 +364,36 @@ const inventorySlice = createSlice({
     // Enhanced fetchInventoryItems
     builder
       .addCase(fetchInventoryItems.pending, (state, action) => {
-        state.loading = true;
+        state.itemsLoading = true;
         state.error = null;
-        state.itemsWalkRequestId = action.meta.requestId;
-        state.itemsWalking = true;
-        state.itemsWalkCompanyId = action.meta.companyId;
+        state.itemsRequestId = action.meta.requestId;
+        state.itemsQuery = action.meta.query;
+        // Another company's rows never stay on screen under this one's query.
+        if (state.itemsCompanyId && state.itemsCompanyId !== action.meta.companyId) {
+          state.items = [];
+          state.itemsTotal = 0;
+          state.itemsCompanyId = null;
+        }
       })
       .addCase(fetchInventoryItems.fulfilled, (state, action) => {
-        // A walk superseded by a newer dispatch must not overwrite its result.
-        if (state.itemsWalkRequestId !== action.meta.requestId) return;
-        state.loading = false;
+        // A request superseded by a newer one must not overwrite its result.
+        if (state.itemsRequestId !== action.meta.requestId) return;
+        state.itemsLoading = false;
         state.items = action.payload.items.map(toItem);
         state.itemsCompanyId = action.payload.companyId;
         state.itemsTotal = action.payload.pagination.total_items;
         state.pagination = action.payload.pagination;
+        // Asking past the end (the last row of the last page was deleted)
+        // gets the server's last page; keep the query in step with it.
+        if (action.payload.pagination.current_page >= 1) {
+          state.itemsQuery = { ...state.itemsQuery, page: action.payload.pagination.current_page };
+        }
         state.error = null;
-        state.itemsWalking = false;
-        state.itemsWalkCompanyId = null;
       })
       .addCase(fetchInventoryItems.rejected, (state, action) => {
-        // A superseded walk's failure or abort says nothing about the current one.
-        if (state.itemsWalkRequestId !== action.meta.requestId) return;
-        state.itemsWalking = false;
-        state.itemsWalkCompanyId = null;
-        state.loading = false;
+        // A superseded request's failure or abort says nothing about the current one.
+        if (state.itemsRequestId !== action.meta.requestId) return;
+        state.itemsLoading = false;
         // An abort is the page being left, not a failure: nothing to report.
         // Every real failure still lands in `error` exactly as before (ALL-103).
         if (action.meta.aborted) return;

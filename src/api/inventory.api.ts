@@ -11,6 +11,7 @@ import {
   InventoryDeleteResponse,
   InventoryGetResponse
 } from 'types/inventory';
+import { buildItemsParams, InventoryItemsQuery } from './inventoryPaging';
 
 const BASE_URL = '/inventory';
 
@@ -215,6 +216,19 @@ export const getInventoryItems = async (
       ...(search ? { search } : {})
     }
   });
+  return response.data;
+};
+
+/**
+ * ONE page of GET /inventory/, with the server doing the search, filter and
+ * sort. The Items view asks for the page it shows and nothing more.
+ */
+export const getInventoryItemsPage = async (
+  companyId: string,
+  query: InventoryItemsQuery,
+  signal?: AbortSignal
+): Promise<LegacyInventoryResponse> => {
+  const response = await axiosServices.get(`${BASE_URL}/`, { params: buildItemsParams(companyId, query), signal });
   return response.data;
 };
 
