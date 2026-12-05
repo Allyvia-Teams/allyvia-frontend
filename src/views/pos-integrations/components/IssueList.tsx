@@ -30,6 +30,7 @@ const HEADLINES: Record<string, string> = {
   duplicate_customer_phone: 'Customers sharing a phone number with an existing contact',
   duplicate_product_sku: 'Items whose SKU already exists in Allyvia',
   duplicate_product_barcode: 'Items sharing a barcode with an existing item',
+  sku_taken: 'Items imported without their SKU',
   product_unnamed: 'Products with no name',
   duplicate_employee_email: 'Staff who already exist in Allyvia',
   duplicate_employee_phone: 'Staff sharing a phone number with an existing employee',
@@ -74,7 +75,9 @@ const OUTCOMES: Record<string, string> = {
   phone_unparseable: 'The number was kept exactly as written.',
   duplicate_employee_email: 'Linked to the existing employee. Their pay, role and login are unchanged.',
   employee_email_placeholder: 'Imported with a placeholder address. Add their real email before inviting them.',
-  source_unnamed: 'Not imported. Add the name in your point of sale and pull again.'
+  source_unnamed: 'Not imported. Add the name in your point of sale and pull again.',
+  sku_taken:
+    'Each shares its SKU with another item, so it was imported as its own item without one. The SKU stays on the item that already had it.'
 };
 
 interface Props {
