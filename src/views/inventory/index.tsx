@@ -3,14 +3,37 @@
 
 import React from 'react';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
-import { Box, Typography, Stack, Button, IconButton, Menu, MenuItem, Tooltip, LinearProgress } from '@mui/material';
+import {
+  Box,
+  Typography,
+  Stack,
+  Button,
+  IconButton,
+  Menu,
+  MenuItem,
+  Tooltip,
+  LinearProgress,
+  FormControlLabel,
+  Switch
+} from '@mui/material';
 import { TableColumnConfig } from 'ui-component/common/AllyviaPaginatedTable';
 import ConfirmDelete from 'ui-component/common/ConfirmDelete';
 import MainCard from 'ui-component/cards/MainCard';
 import { PageHeader } from 'ui-component/frame';
 import { useDispatch, useSelector } from 'store';
-import { fetchInventoryItems, fetchInventorySummary, deleteInventoryItem, updateInventoryItem } from 'store/slices/inventory';
-import { getItemDetails } from 'api/inventory.api';
+import { fetchInventoryItems, fetchInventorySummary, deleteInventoryItem, updateInventoryItem, toItem, Item } from 'store/slices/inventory';
+import { getItemDetails, getInventoryItemsPage } from 'api/inventory.api';
+import {
+  DEFAULT_ITEMS_QUERY,
+  ITEMS_MAX_PAGE_SIZE,
+  ITEMS_ORDERING_FIELDS,
+  ITEMS_PAGE_SIZE_OPTIONS,
+  InventoryItemsQuery,
+  fetchPagesInSequence,
+  orderingFromSort,
+  sortFromOrdering
+} from 'api/inventoryPaging';
+import { ServerTableControl } from 'ui-component/common/AllyviaPaginatedTable';
 import { getItemStock, listLocations, ItemStockResponse, Location } from 'api/inventoryStock.api';
 import {
   IconFileTypeCsv,
@@ -43,17 +66,29 @@ import {
 import { withGarmentFields } from './garmentFields';
 import StockAdjustDialog from './StockAdjustDialog';
 import { withoutParam } from './tabs';
-import { walkProgressLabel } from 'store/slices/inventoryWalk';
+
+/** Wait this long after the last keystroke before asking the server. */
+const SEARCH_DEBOUNCE_MS = 300;
+
+const ITEM_TYPE_OPTIONS = ['Inventory', 'NonInventory', 'Service'];
+const STATUS_OPTIONS = ['active', 'inactive', 'discontinued'];
 
 const InventoryPage: React.FC = () => {
   const dispatch = useDispatch();
   const [searchParams, setSearchParams] = useSearchParams();
   const { currentRole } = useSelector((state) => state.auth);
-  const { loading, items, summary, uploadStatus, uploadProgress, itemsTotal, itemsWalking } = useSelector((state) => state.inventory);
-  // Rows arrive page 1 first (inventoryWalk.ts). While the table holds only
-  // part of the catalogue it says so, and Export waits, so a partial list is
-  // never read — or downloaded — as the whole shop.
-  const walkProgress = walkProgressLabel(items.length, itemsTotal, itemsWalking);
+  const { loading, items, summary, uploadStatus, uploadProgress, itemsTotal, itemsLoading, itemsQuery, itemsCompanyId } = useSelector(
+    (state) => state.inventory
+  );
+
+  // What the merchant is typing. The store's itemsQuery is what the server was
+  // last asked; these catch up with it after a pause in typing.
+  const [searchInput, setSearchInput] = React.useState(itemsQuery.search);
+  const [categoryInput, setCategoryInput] = React.useState(itemsQuery.category);
+
+  // Export walks every page of the current filter, one request at a time.
+  const [exportProgress, setExportProgress] = React.useState<string | null>(null);
+  const exportAbortRef = React.useRef<AbortController | null>(null);
 
   const [isImportOpen, setIsImportOpen] = React.useState(false);
   const [barcodeScannerOpen, setBarcodeScannerOpen] = React.useState(false);
@@ -78,13 +113,47 @@ const InventoryPage: React.FC = () => {
   const [adjustStock, setAdjustStock] = React.useState<ItemStockResponse | null>(null);
   const [locations, setLocations] = React.useState<Location[]>([]);
 
+  // One page on open: the page last shown, or page 1 of an unfiltered list when
+  // the rows held are another company's. Aborted if the view is left first.
   React.useEffect(() => {
-    // Reuse a walk already running for this company; stop it if the page is left
-    // before it finishes (it used to run on into whatever page came next).
-    const walk = dispatch(fetchInventoryItems({ reuseInFlight: true }) as any);
+    const otherCompany = Boolean(itemsCompanyId && currentRole?.company_id && itemsCompanyId !== currentRole.company_id);
+    if (otherCompany) {
+      setSearchInput('');
+      setCategoryInput('');
+    }
+    const request = dispatch(fetchInventoryItems(otherCompany ? DEFAULT_ITEMS_QUERY : undefined) as any);
     dispatch(fetchInventorySummary() as any);
-    return () => walk?.abort?.();
-  }, [dispatch]);
+    return () => {
+      request?.abort?.();
+      exportAbortRef.current?.abort();
+    };
+    // Mount (and company switch) only; later loads are driven by the query.
+  }, [dispatch, currentRole?.company_id]);
+
+  // Changes made together go out as one request. Clicking a column header
+  // makes the grid reset to page 1 and then report the new sort from a render
+  // later; without this that was two requests, the first thrown away.
+  const pendingChangeRef = React.useRef<Partial<InventoryItemsQuery> | null>(null);
+  const runQuery = React.useCallback(
+    (change: Partial<InventoryItemsQuery>) => {
+      const scheduled = pendingChangeRef.current !== null;
+      pendingChangeRef.current = { ...(pendingChangeRef.current ?? {}), ...change };
+      if (scheduled) return;
+      setTimeout(() => {
+        const merged = pendingChangeRef.current ?? {};
+        pendingChangeRef.current = null;
+        dispatch(fetchInventoryItems(merged) as any);
+      }, 0);
+    },
+    [dispatch]
+  );
+
+  // Search and category go to the server after a pause in typing, from page 1.
+  React.useEffect(() => {
+    if (searchInput === itemsQuery.search && categoryInput === itemsQuery.category) return undefined;
+    const timer = setTimeout(() => runQuery({ search: searchInput, category: categoryInput, page: 1 }), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput, categoryInput, itemsQuery.search, itemsQuery.category, runQuery]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -136,63 +205,126 @@ const InventoryPage: React.FC = () => {
     };
   }, [currentRole?.company_id, itemIdParam, items, setSearchParams]);
 
-  // Sort items: active items first, inactive items at the bottom.
-  //
   // withGarmentFields projects style name / style code / size / colour onto
-  // each row as top-level strings. That is what makes the three new columns
-  // sortable AND searchable: the DataGrid sorts on the row's own field, and the
-  // search box walks the row's own top-level values, so the nested `product`
-  // object would be invisible to both (ui-component/common/tableSearch.ts).
-  const sortedItems = React.useMemo(() => {
-    if (!items || items.length === 0) return [];
+  // each row as top-level strings, so the columns can render them. Order is the
+  // server's: it always sorts active, then discontinued, then inactive, and the
+  // chosen column within that.
+  const rows = React.useMemo(() => withGarmentFields([...items]), [items]);
 
-    return withGarmentFields([...items]).sort((a, b) => {
-      const aStatus = a.status || 'active';
-      const bStatus = b.status || 'active';
+  // Selection can span pages (the grid keeps ids it cannot see), so remember
+  // every row shown, to hand the label printer the rows behind the ids.
+  const seenRowsRef = React.useRef(new Map<string, (typeof rows)[number]>());
+  React.useEffect(() => {
+    rows.forEach((row) => seenRowsRef.current.set(String(row.id), row));
+  }, [rows]);
+  const selectedRows = React.useMemo(
+    () => selectedIds.map((id) => seenRowsRef.current.get(id)).filter((row): row is (typeof rows)[number] => Boolean(row)),
+    // rows: a selection made on this page resolves once the page is in.
 
-      // Define status priority: active > discontinued > inactive
-      const getStatusPriority = (status: string) => {
-        if (status === 'active') return 0;
-        if (status === 'discontinued') return 1;
-        if (status === 'inactive') return 2;
-        return 3; // Unknown status goes to the end
-      };
+    [selectedIds, rows]
+  );
 
-      const aPriority = getStatusPriority(aStatus);
-      const bPriority = getStatusPriority(bStatus);
+  const server: ServerTableControl = {
+    rowCount: itemsTotal,
+    page: Math.max(0, itemsQuery.page - 1),
+    pageSize: itemsQuery.pageSize,
+    pageSizeOptions: ITEMS_PAGE_SIZE_OPTIONS,
+    onPaginationChange: (page, pageSize) =>
+      runQuery(pageSize !== itemsQuery.pageSize ? { page: 1, pageSize: Math.min(pageSize, ITEMS_MAX_PAGE_SIZE) } : { page: page + 1 }),
+    search: searchInput,
+    onSearchChange: setSearchInput,
+    searchPlaceholder: 'Search name, SKU or description…',
+    filters: { category: categoryInput, item_type: itemsQuery.itemType, status: itemsQuery.status },
+    onFilterChange: (field, value) => {
+      if (field === 'category') setCategoryInput(value);
+      else if (field === 'item_type') runQuery({ itemType: value, page: 1 });
+      else if (field === 'status') runQuery({ status: value, page: 1 });
+    },
+    onClearFilters: () => {
+      setSearchInput('');
+      setCategoryInput('');
+      runQuery({ search: '', category: '', itemType: '', status: '', page: 1 });
+    },
+    filterOptions: { item_type: ITEM_TYPE_OPTIONS, status: STATUS_OPTIONS },
+    sortableFields: ITEMS_ORDERING_FIELDS,
+    sort: sortFromOrdering(itemsQuery.ordering),
+    onSortChange: (sort) => runQuery({ ordering: orderingFromSort(sort), page: 1 }),
+    loading: itemsLoading,
+    toolbarExtra: (
+      <Tooltip title="Items from a shared POS catalogue that are not stocked at any of your stores are hidden unless you ask for them.">
+        <FormControlLabel
+          sx={{ ml: 1, mr: 0 }}
+          control={
+            <Switch
+              size="small"
+              checked={itemsQuery.includeHidden}
+              onChange={(e) => runQuery({ includeHidden: e.target.checked, page: 1 })}
+            />
+          }
+          label={<Typography variant="caption">Show hidden</Typography>}
+        />
+      </Tooltip>
+    )
+  };
 
-      // Sort by priority (lower number = higher priority)
-      if (aPriority !== bPriority) {
-        return aPriority - bPriority;
+  /**
+   * Every row matching the current search and filters, for an export. Fetched
+   * one page after another, never together, and only when asked for.
+   */
+  const loadAllMatching = async (): Promise<Item[] | null> => {
+    const companyId = currentRole?.company_id;
+    if (!companyId) return null;
+    exportAbortRef.current?.abort();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    const query: InventoryItemsQuery = { ...itemsQuery, pageSize: ITEMS_MAX_PAGE_SIZE };
+    setExportProgress('Preparing export…');
+    try {
+      const all = await fetchPagesInSequence({
+        fetchPage: (page) => getInventoryItemsPage(companyId, { ...query, page }, controller.signal),
+        signal: controller.signal,
+        onProgress: (loaded, total) =>
+          setExportProgress(`Preparing export: ${loaded.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} items…`)
+      });
+      return all.map(toItem);
+    } catch (error) {
+      if (!controller.signal.aborted) console.error('Failed to load items for export:', error);
+      return null;
+    } finally {
+      if (exportAbortRef.current === controller) {
+        exportAbortRef.current = null;
+        setExportProgress(null);
       }
-
-      // If both have same status, maintain original order
-      return 0;
-    });
-  }, [items]);
+    }
+  };
 
   const handleOpenExport = (e: React.MouseEvent<HTMLElement>) => setExportAnchorEl(e.currentTarget);
   const handleCloseExport = () => setExportAnchorEl(null);
-  const handleExportCsv = () => {
-    downloadInventoryTableCsv(`inventory_${new Date().toISOString().slice(0, 10)}.csv`, sortedItems);
+  const handleExportCsv = async () => {
     handleCloseExport();
+    const all = await loadAllMatching();
+    if (!all) return;
+    downloadInventoryTableCsv(`inventory_${new Date().toISOString().slice(0, 10)}.csv`, withGarmentFields(all));
   };
   const handleExportPdf = async () => {
+    handleCloseExport();
+    const allItems = await loadAllMatching();
+    if (!allItems) return;
     try {
       const title = 'Inventory Report';
       const subtitle = `Generated on ${new Date().toLocaleDateString()}`;
       const logoDataUrl = await loadLogoAsDataUrl(logoUrl as unknown as string).catch(() => undefined);
 
-      const totalItems = summary?.unique_items ?? summary?.total_items ?? items.length;
-      const totalQoh = summary?.total_quantity_on_hand ?? items.reduce((a, b) => a + (b.quantity_on_hand || 0), 0);
+      const totalItems = summary?.unique_items ?? summary?.total_items ?? allItems.length;
+      const totalQoh = summary?.total_quantity_on_hand ?? allItems.reduce((a, b) => a + (b.quantity_on_hand || 0), 0);
       const lowStock =
         summary?.low_stock ??
-        items.filter(
+        allItems.filter(
           (i) => i.item_type === 'Inventory' && (i.quantity_on_hand || 0) > 0 && (i.quantity_on_hand || 0) <= (i.reorder_point || 0)
         ).length;
       const outOfStock =
-        summary?.out_of_stock ?? items.filter((i) => i.item_type === 'Inventory' && (i.quantity_on_hand || 0) === 0).length;
-      const totalValue = summary?.inventory_value ?? items.reduce((a, b) => a + (b.unit_price || 0) * (b.quantity_on_hand || 0), 0);
+        summary?.out_of_stock ?? allItems.filter((i) => i.item_type === 'Inventory' && (i.quantity_on_hand || 0) === 0).length;
+      const totalValue = summary?.inventory_value ?? allItems.reduce((a, b) => a + (b.unit_price || 0) * (b.quantity_on_hand || 0), 0);
 
       const kpis = [
         { label: 'Unique Items', value: totalItems },
@@ -212,10 +344,10 @@ const InventoryPage: React.FC = () => {
         }
       ];
 
-      // Generate categories data from current inventory items
+      // Generate categories data from current inventory allItems
       const categoryMap = new Map<string, { total_quantity: number; total_value: number }>();
 
-      items.forEach((item) => {
+      allItems.forEach((item) => {
         if (item.item_type === 'Inventory' && item.category) {
           const category = item.category;
           const quantity = item.quantity_on_hand || 0;
@@ -240,7 +372,7 @@ const InventoryPage: React.FC = () => {
         percentage: totalCategoryValue > 0 ? (data.total_value / totalCategoryValue) * 100 : 0
       }));
 
-      const alerts = items
+      const alerts = allItems
         .filter(
           (i) =>
             i.item_type === 'Inventory' &&
@@ -249,8 +381,8 @@ const InventoryPage: React.FC = () => {
         .map((i) => ({ name: i.name, sku: i.sku ?? '', qty: i.quantity_on_hand || 0, reorder_point: i.reorder_point ?? undefined }));
 
       await downloadInventoryPdf({ title, subtitle, kpis, categories, alerts, logoDataUrl });
-    } finally {
-      handleCloseExport();
+    } catch (error) {
+      console.error('Failed to build the inventory PDF:', error);
     }
   };
 
@@ -810,7 +942,7 @@ const InventoryPage: React.FC = () => {
               <IconButton
                 size="small"
                 onClick={handleOpenExport}
-                disabled={Boolean(walkProgress)}
+                disabled={Boolean(exportProgress)}
                 sx={{
                   bgcolor: 'common.main',
                   color: 'primary.white',
@@ -833,22 +965,19 @@ const InventoryPage: React.FC = () => {
           {/* Top Stats */}
           <InventoryStats />
 
-          {walkProgress && (
+          {exportProgress && (
             <Typography variant="body2" color="text.secondary" role="status" sx={{ mb: 1 }}>
-              {walkProgress}
+              {exportProgress}
             </Typography>
           )}
 
           {/*
-            Main table. It searches, filters and paginates client-side over every
-            row it is handed — which is the whole catalogue once the walk is in,
-            because Session C changed fetchInventoryItems to walk all backend pages
-            into the store (U10: page 1 first, then the rest in parallel).
-            The store-driven pager that used to sit here refetched by page and is
-            gone with it: the thunk no longer takes page arguments, and the
-            pagination it returns is always a single page of everything.
+            Main table, in server mode: it holds the one page the server sent,
+            and search, filters, sort and paging each ask the server for the
+            matching page. It used to load every page of the catalogue on open
+            and do all of that client-side (77 requests for Foxfire).
           */}
-          <InventoryTable rows={sortedItems} columns={inventoryColumns} checkboxSelection onSelectionChange={setSelectedIds} />
+          <InventoryTable rows={rows} columns={inventoryColumns} checkboxSelection onSelectionChange={setSelectedIds} server={server} />
         </Box>
         <InventoryCSVImportModal open={isImportOpen} onClose={() => setIsImportOpen(false)} />
       </MainCard>
@@ -886,11 +1015,7 @@ const InventoryPage: React.FC = () => {
       />
 
       <BarcodeScannerModal open={barcodeScannerOpen} onClose={() => setBarcodeScannerOpen(false)} />
-      <LabelPrintModal
-        open={bulkPrintOpen}
-        onClose={() => setBulkPrintOpen(false)}
-        items={sortedItems.filter((i) => selectedIds.includes(String(i.id)))}
-      />
+      <LabelPrintModal open={bulkPrintOpen} onClose={() => setBulkPrintOpen(false)} items={selectedRows} />
 
       {adjustItem && (
         <StockAdjustDialog

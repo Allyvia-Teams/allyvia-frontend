@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { DataGrid, GridColDef } from '@mui/x-data-grid';
+import { DataGrid, GridColDef, GridSortModel } from '@mui/x-data-grid';
 import {
   Box,
   Chip,
@@ -31,6 +31,36 @@ export interface TableColumnConfig {
   valueFormatter?: (params: any) => string;
 }
 
+/**
+ * Server-side mode: the rows passed in are ONE page, and search, filters, sort
+ * and paging are the caller's (it asks the server for the matching page). Left
+ * out, the table does all of that client-side over every row it is handed.
+ */
+export interface ServerTableControl {
+  /** Rows matching the current search and filters, across all pages. */
+  rowCount: number;
+  /** 0-based, as the DataGrid counts. */
+  page: number;
+  pageSize: number;
+  pageSizeOptions?: number[];
+  onPaginationChange: (page: number, pageSize: number) => void;
+  search: string;
+  onSearchChange: (value: string) => void;
+  searchPlaceholder?: string;
+  filters: Record<string, string>;
+  onFilterChange: (field: string, value: string) => void;
+  onClearFilters: () => void;
+  /** Fixed choices for a filter field. A field without any gets a text box. */
+  filterOptions?: Record<string, string[]>;
+  /** Columns the server can sort by; every other column is not sortable. */
+  sortableFields?: readonly string[];
+  sort: { field: string; sort: 'asc' | 'desc' } | null;
+  onSortChange: (sort: { field: string; sort: 'asc' | 'desc' } | null) => void;
+  loading?: boolean;
+  /** Extra controls on the filter bar (e.g. an "include hidden" switch). */
+  toolbarExtra?: React.ReactNode;
+}
+
 export interface AllyviaPaginatedTableProps {
   rows: any[];
   columns: TableColumnConfig[];
@@ -45,6 +75,7 @@ export interface AllyviaPaginatedTableProps {
   onRowClick?: (params: any) => void;
   checkboxSelection?: boolean;
   onSelectionChange?: (ids: string[]) => void;
+  server?: ServerTableControl;
 }
 
 export function AllyviaPaginatedTable({
@@ -60,7 +91,8 @@ export function AllyviaPaginatedTable({
   showColumnSelector = false,
   onRowClick,
   checkboxSelection = false,
-  onSelectionChange
+  onSelectionChange,
+  server
 }: AllyviaPaginatedTableProps) {
   const theme = useTheme();
 
@@ -76,6 +108,26 @@ export function AllyviaPaginatedTable({
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [searchTerm, setSearchTerm] = useState('');
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
+
+  // Controlled grid models, stable by VALUE. A new sortModel array on every
+  // render reads to the grid as a sort change, and a sort change sends it back
+  // to page 1: "next page" snapped back as soon as its rows arrived.
+  const serverSortField = server?.sort?.field;
+  const serverSortDir = server?.sort?.sort;
+  const serverSortModel = useMemo<GridSortModel>(
+    () => (serverSortField && serverSortDir ? [{ field: serverSortField, sort: serverSortDir }] : []),
+    [serverSortField, serverSortDir]
+  );
+  const serverPage = server?.page ?? 0;
+  const serverPageSize = server?.pageSize ?? 10;
+  const serverPaginationModel = useMemo(() => ({ page: serverPage, pageSize: serverPageSize }), [serverPage, serverPageSize]);
+
+  // In server mode search and filters belong to the caller.
+  const activeSearch = server ? server.search : searchTerm;
+  const setActiveSearch = (value: string) => (server ? server.onSearchChange(value) : setSearchTerm(value));
+  const activeFilters = server ? server.filters : filters;
+  const setFilterValue = (field: string, value: string) =>
+    server ? server.onFilterChange(field, value) : setFilters((prev) => ({ ...prev, [field]: value }));
 
   // Column selector state with local storage
   const [columnSelectorAnchor, setColumnSelectorAnchor] = useState<null | HTMLElement>(null);
@@ -140,6 +192,9 @@ export function AllyviaPaginatedTable({
       return normalizedRow;
     });
 
+    // Server mode: the rows already are the server's answer to the search and filters.
+    if (server) return normalizedRows;
+
     let filtered = normalizedRows;
 
     // Apply search term across all fields. The rule lives in tableSearch.ts so
@@ -161,7 +216,7 @@ export function AllyviaPaginatedTable({
     });
 
     return filtered;
-  }, [rows, searchTerm, filters]);
+  }, [rows, searchTerm, filters, server]);
 
   // Capitalize text values for better display (coerce non-strings safely)
   const capitalizeValue = (value: any) => {
@@ -179,6 +234,10 @@ export function AllyviaPaginatedTable({
 
   // Clear all filters
   const clearFilters = () => {
+    if (server) {
+      server.onClearFilters();
+      return;
+    }
     setFilters({});
     setSearchTerm('');
   };
@@ -224,6 +283,7 @@ export function AllyviaPaginatedTable({
       minWidth: col.width || 100, // Set minimum width to prevent cramped headers
       flex: col.width ? 0 : 1, // Use flex for auto-width columns
       type: (col.type as any) || 'string',
+      sortable: server ? (server.sortableFields ?? []).includes(col.field) : true,
       renderCell: col.renderCell,
       valueFormatter:
         col.valueFormatter ||
@@ -246,18 +306,18 @@ export function AllyviaPaginatedTable({
             <TextField
               fullWidth
               size="small"
-              placeholder="Search across all fields..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder={server?.searchPlaceholder ?? 'Search across all fields...'}
+              value={activeSearch}
+              onChange={(e) => setActiveSearch(e.target.value)}
               InputProps={{
                 startAdornment: (
                   <InputAdornment position="start">
                     <Search fontSize="small" />
                   </InputAdornment>
                 ),
-                endAdornment: searchTerm && (
+                endAdornment: activeSearch && (
                   <InputAdornment position="end">
-                    <IconButton size="small" onClick={() => setSearchTerm('')}>
+                    <IconButton size="small" onClick={() => setActiveSearch('')}>
                       <Clear fontSize="small" />
                     </IconButton>
                   </InputAdornment>
@@ -268,25 +328,25 @@ export function AllyviaPaginatedTable({
 
           {/* Filter Button */}
           <Tooltip
-            title={`Advanced Filters${Object.keys(filters).some((key) => filters[key]) ? ` (${Object.keys(filters).filter((key) => filters[key]).length} active)` : ''}`}
+            title={`Advanced Filters${Object.keys(activeFilters).some((key) => activeFilters[key]) ? ` (${Object.keys(activeFilters).filter((key) => activeFilters[key]).length} active)` : ''}`}
           >
             <IconButton
               onClick={() => setFilterPanelOpen(!filterPanelOpen)}
-              color={Object.keys(filters).some((key) => filters[key]) ? 'primary' : 'default'}
+              color={Object.keys(activeFilters).some((key) => activeFilters[key]) ? 'primary' : 'default'}
               size="small"
               sx={{
                 position: 'relative',
-                backgroundColor: Object.keys(filters).some((key) => filters[key]) ? theme.palette.primary.main : 'transparent',
-                color: Object.keys(filters).some((key) => filters[key]) ? theme.palette.primary.contrastText : 'inherit',
+                backgroundColor: Object.keys(activeFilters).some((key) => activeFilters[key]) ? theme.palette.primary.main : 'transparent',
+                color: Object.keys(activeFilters).some((key) => activeFilters[key]) ? theme.palette.primary.contrastText : 'inherit',
                 '&:hover': {
-                  backgroundColor: Object.keys(filters).some((key) => filters[key])
+                  backgroundColor: Object.keys(activeFilters).some((key) => activeFilters[key])
                     ? theme.palette.primary.dark
                     : theme.palette.action.hover
                 }
               }}
             >
               <Tune />
-              {Object.keys(filters).filter((key) => filters[key]).length > 0 && (
+              {Object.keys(activeFilters).filter((key) => activeFilters[key]).length > 0 && (
                 <Box
                   sx={{
                     position: 'absolute',
@@ -304,14 +364,14 @@ export function AllyviaPaginatedTable({
                     fontWeight: 'bold'
                   }}
                 >
-                  {Object.keys(filters).filter((key) => filters[key]).length}
+                  {Object.keys(activeFilters).filter((key) => activeFilters[key]).length}
                 </Box>
               )}
             </IconButton>
           </Tooltip>
 
           {/* Clear Filters Button */}
-          {(Object.keys(filters).some((key) => filters[key]) || searchTerm) && (
+          {(Object.keys(activeFilters).some((key) => activeFilters[key]) || activeSearch) && (
             <Tooltip title="Clear all filters">
               <IconButton onClick={clearFilters} color="error" size="small">
                 <Clear />
@@ -362,9 +422,12 @@ export function AllyviaPaginatedTable({
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 'auto' }}>
             <FilterList fontSize="small" color="action" />
             <Typography variant="caption" color="textSecondary">
-              {filteredRows.length} of {rows.length}
+              {server
+                ? `${filteredRows.length.toLocaleString('en-US')} of ${server.rowCount.toLocaleString('en-US')}`
+                : `${filteredRows.length} of ${rows.length}`}
             </Typography>
           </Box>
+          {server?.toolbarExtra}
         </Box>
       )}
 
@@ -390,7 +453,29 @@ export function AllyviaPaginatedTable({
               const column = columns.find((col) => col.field === field);
               if (!column) return null;
 
-              const uniqueValues = getUniqueValues(field);
+              // Server mode never offers the current page's values as the
+              // choices: they would be a sample, not the catalogue's list.
+              const fixedOptions = server ? server.filterOptions?.[field] : undefined;
+              const uniqueValues = server ? (fixedOptions ?? []) : getUniqueValues(field);
+
+              if (server && !fixedOptions) {
+                return (
+                  <Grid key={field} size={{ xs: 12, md: 6 }}>
+                    <Box>
+                      <Typography variant="caption" color="textSecondary" sx={{ mb: 0.5, display: 'block' }}>
+                        {column.headerName}
+                      </Typography>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        placeholder={`Any ${column.headerName.toLowerCase()}`}
+                        value={activeFilters[field] || ''}
+                        onChange={(e) => setFilterValue(field, e.target.value)}
+                      />
+                    </Box>
+                  </Grid>
+                );
+              }
 
               return (
                 <Grid key={field} size={{ xs: 12, md: 6 }}>
@@ -400,8 +485,8 @@ export function AllyviaPaginatedTable({
                     </Typography>
                     <FormControl fullWidth size="small" variant="outlined">
                       <Select
-                        value={filters[field] || ''}
-                        onChange={(e) => setFilters((prev) => ({ ...prev, [field]: e.target.value }))}
+                        value={activeFilters[field] || ''}
+                        onChange={(e) => setFilterValue(field, e.target.value)}
                         displayEmpty
                         MenuProps={{
                           PaperProps: {
@@ -427,7 +512,7 @@ export function AllyviaPaginatedTable({
                           <em>All {column.headerName}</em>
                         </MenuItem>
                         {uniqueValues
-                          .filter((value) => value !== filters[field])
+                          .filter((value) => value !== activeFilters[field])
                           .map((value) => (
                             <MenuItem key={value} value={value}>
                               {capitalizeValue(value)}
@@ -442,13 +527,13 @@ export function AllyviaPaginatedTable({
           </Grid>
 
           {/* Active Filters Display */}
-          {Object.keys(filters).filter((key) => filters[key]).length > 0 && (
+          {Object.keys(activeFilters).filter((key) => activeFilters[key]).length > 0 && (
             <Box sx={{ mt: 2, p: 1.5, bgcolor: 'action.hover', borderRadius: 1 }}>
               <Typography variant="caption" color="textSecondary" sx={{ display: 'block', mb: 1 }}>
                 Active Filters:
               </Typography>
               <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
-                {Object.entries(filters)
+                {Object.entries(activeFilters)
                   .filter(([, value]) => value)
                   .map(([field, value]) => {
                     const column = columns.find((col) => col.field === field);
@@ -457,7 +542,7 @@ export function AllyviaPaginatedTable({
                         key={field}
                         label={`${column?.headerName || field}: ${capitalizeValue(value)}`}
                         size="small"
-                        onDelete={() => setFilters((prev) => ({ ...prev, [field]: '' }))}
+                        onDelete={() => setFilterValue(field, '')}
                         color="primary"
                         variant="outlined"
                       />
@@ -469,7 +554,7 @@ export function AllyviaPaginatedTable({
 
           <Box sx={{ mt: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <Typography variant="caption" color="textSecondary">
-              {Object.keys(filters).filter((key) => filters[key]).length} active filters
+              {Object.keys(activeFilters).filter((key) => activeFilters[key]).length} active filters
             </Typography>
             <Box sx={{ display: 'flex', gap: 1 }}>
               <IconButton size="small" onClick={clearFilters} color="error">
@@ -487,9 +572,9 @@ export function AllyviaPaginatedTable({
         <DataGrid
           rows={filteredRows}
           columns={gridColumns}
-          pageSizeOptions={showPagination ? [10, 25, 50, 100] : []}
+          pageSizeOptions={showPagination ? (server?.pageSizeOptions ?? [10, 25, 50, 100]) : []}
           initialState={
-            showPagination
+            showPagination && !server
               ? {
                   pagination: {
                     paginationModel: { page: 0, pageSize: 10 }
@@ -498,6 +583,24 @@ export function AllyviaPaginatedTable({
               : {}
           }
           pagination={showPagination ? true : undefined}
+          {...(server
+            ? {
+                paginationMode: 'server' as const,
+                sortingMode: 'server' as const,
+                rowCount: server.rowCount,
+                paginationModel: serverPaginationModel,
+                onPaginationModelChange: (model: { page: number; pageSize: number }) =>
+                  server.onPaginationChange(model.page, model.pageSize),
+                sortModel: serverSortModel,
+                onSortModelChange: (model: GridSortModel) => {
+                  const first = model[0];
+                  server.onSortChange(first && first.sort ? { field: first.field, sort: first.sort } : null);
+                },
+                loading: server.loading,
+                // A row picked on page 1 stays picked while page 2 is shown.
+                keepNonExistentRowsSelected: true
+              }
+            : {})}
           disableRowSelectionOnClick
           checkboxSelection={checkboxSelection}
           onRowSelectionModelChange={(ids) => {

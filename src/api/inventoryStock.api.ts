@@ -14,6 +14,7 @@ import axiosServices from 'utils/axios';
 import { absoluteImageUrl } from 'utils/imageUrl';
 
 import { MovementFilters, buildMovementQuery } from './inventoryStock.query';
+import { ProductsPageQuery, asPagedResponse, buildProductsPageParams } from './inventoryPaging';
 
 const BASE_URL = '/inventory';
 
@@ -193,6 +194,21 @@ export { buildMovementQuery } from './inventoryStock.query';
 export const listProducts = async (params: { search?: string; category?: string } = {}): Promise<Product[]> => {
   const response = await axiosServices.get<Product[]>(`${BASE_URL}/products/`, { params });
   return response.data;
+};
+
+/**
+ * One page of styles, searched on the server. Sending page/page_size switches
+ * GET /inventory/products/ to its paged {items, pagination} shape (backend
+ * #319); a backend without it still answers with the whole array, which
+ * asPagedResponse reads as a single page. The other listProducts callers want
+ * the whole list for a picker and stay on the plain array.
+ */
+export const listProductsPage = async (query: ProductsPageQuery, signal?: AbortSignal): Promise<Paginated<Product>> => {
+  const response = await axiosServices.get<Paginated<Product> | Product[]>(`${BASE_URL}/products/`, {
+    params: buildProductsPageParams(query),
+    signal
+  });
+  return asPagedResponse(response.data);
 };
 
 export const getProduct = async (productId: string): Promise<Product> => {
