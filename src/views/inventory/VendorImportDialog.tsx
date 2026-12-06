@@ -7,7 +7,7 @@
 // Nothing is written until the one Import button. The server decides what matched
 // and what is new; this dialog only shows it, collects answers (each one a PATCH
 // that returns a fresh plan) and sends the confirm. Words and button rules live in
-// vendorImport.ts. A confirm uses one idempotency key per opening of the dialog,
+// vendorImport.ts; the per-row match cell is VendorImportMatchCell.tsx. A confirm uses one idempotency key per opening of the dialog,
 // so a double click or a second tab cannot create two sets of orders.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -23,8 +23,11 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   MenuItem,
   Paper,
+  Radio,
+  RadioGroup,
   Stack,
   Table,
   TableBody,
@@ -33,29 +36,39 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography
 } from '@mui/material';
 
 import { commitVendorImport, createVendorImport, getVendorImport, updateVendorImport } from 'api/vendorImport.api';
 import { listSuppliers, type Supplier } from 'api/inventoryPurchasing.api';
 import { listLocations, type Location } from 'api/inventoryStock.api';
+import { useSelector } from 'store';
 import { newIdempotencyKey } from 'utils/idempotency';
 
 import { formatMoney, sortSuppliersByName, supplierListQuery } from './purchasing';
+import VendorImportMatchCell from './VendorImportMatchCell';
 import {
   COLUMN_FIELD_OPTIONS,
+  MODE_OPTIONS,
+  acceptAllLabel,
   buildQuestions,
   canImport,
+  confidentRows,
   describeCommitResult,
+  describeCostsKept,
+  describeFreight,
   describeImportError,
   describeNoChange,
   describePlanSummary,
+  describeRowCounts,
   describeVendorQuestion,
   importButtonLabel,
   rowStatusChip,
   type Question,
   type VendorCommitResult,
   type VendorImport,
+  type VendorImportMode,
   type VendorImportPatch,
   type VendorPlanRow
 } from './vendorImport';
@@ -91,6 +104,8 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
   const [locations, setLocations] = useState<Location[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [visible, setVisible] = useState(PAGE);
+  const { currentRole } = useSelector((state) => state.auth);
+  const companyId = currentRole?.company_id ? String(currentRole.company_id) : null;
 
   const startedFor = useRef<File | null>(null);
   const idempotencyKey = useRef('');
@@ -299,9 +314,12 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
     );
   };
 
-  const renderRow = (row: VendorPlanRow) => {
+  const renderRow = (row: VendorPlanRow, delivered: boolean) => {
     const chip = rowStatusChip(row);
     const imageUrl = row.fields?.image_url;
+    // Delivered: the item keeps its own cost whatever the tick, so only retail can be applied.
+    const costKept = delivered && Boolean(row.cost_kept);
+    const tickable = row.price_change?.retail_price || (row.price_change?.cost && !costKept);
     const priceChange = row.price_change?.cost || row.price_change?.retail_price;
     const option = [row.color, row.size].filter(Boolean).join(' / ') || row.option_name;
     return (
@@ -326,6 +344,14 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
             </Typography>
           )}
         </TableCell>
+        <TableCell>
+          <VendorImportMatchCell
+            row={row}
+            busy={busy}
+            companyId={companyId}
+            onChange={(flags) => patch({ rows: { [row.row_number]: flags } })}
+          />
+        </TableCell>
         <TableCell>{option || ''}</TableCell>
         <TableCell>{row.sku || ''}</TableCell>
         <TableCell>{row.barcode || ''}</TableCell>
@@ -335,31 +361,40 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
           {row.retail_price ? formatMoney(row.retail_price) : ''}
           {priceChange && (
             <Stack>
-              {row.price_change.cost && (
-                <Typography variant="caption" color="text.secondary">
-                  Cost {formatMoney(row.price_change.cost[0])} to {formatMoney(row.price_change.cost[1])}
-                </Typography>
-              )}
+              {row.price_change.cost &&
+                (costKept ? (
+                  <Typography variant="caption" color="text.secondary">
+                    Your cost {formatMoney(row.price_change.cost[0])} is kept; invoice {formatMoney(row.price_change.cost[1])}
+                  </Typography>
+                ) : (
+                  <Typography variant="caption" color="text.secondary">
+                    Cost {formatMoney(row.price_change.cost[0])} to {formatMoney(row.price_change.cost[1])}
+                  </Typography>
+                ))}
               {row.price_change.retail_price && (
                 <Typography variant="caption" color="text.secondary">
                   Retail {formatMoney(row.price_change.retail_price[0])} to {formatMoney(row.price_change.retail_price[1])}
                 </Typography>
               )}
-              <Stack direction="row" alignItems="center">
-                <Checkbox
-                  size="small"
-                  checked={row.apply_price_change}
-                  disabled={busy}
-                  onChange={(event) => patch({ rows: { [row.row_number]: { apply_price_change: event.target.checked } } })}
-                  inputProps={{ 'aria-label': `Use file price for ${row.title}` }}
-                />
-                <Typography variant="caption">Use file price</Typography>
-              </Stack>
+              {tickable && (
+                <Stack direction="row" alignItems="center">
+                  <Checkbox
+                    size="small"
+                    checked={row.apply_price_change}
+                    disabled={busy}
+                    onChange={(event) => patch({ rows: { [row.row_number]: { apply_price_change: event.target.checked } } })}
+                    inputProps={{ 'aria-label': `Use file price for ${row.title}` }}
+                  />
+                  <Typography variant="caption">{costKept ? 'Use file retail price' : 'Use file price'}</Typography>
+                </Stack>
+              )}
             </Stack>
           )}
         </TableCell>
         <TableCell>
-          <Chip size="small" label={chip.label} color={chip.color} variant={chip.color === 'default' ? 'outlined' : 'filled'} />
+          <Tooltip title={chip.hint}>
+            <Chip size="small" label={chip.label} color={chip.color} variant={chip.color === 'default' ? 'outlined' : 'filled'} />
+          </Tooltip>
         </TableCell>
       </TableRow>
     );
@@ -371,10 +406,53 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
     const vendorName = (key: string) => plan.vendors.find((entry) => entry.key === key);
     const noChange = describeNoChange(plan);
     const shown = plan.rows.slice(0, visible);
+    const delivered = plan.mode === 'delivered';
+    const freight = describeFreight(plan);
+    const costsKept = describeCostsKept(plan);
+    const acceptAll = acceptAllLabel(plan);
 
     return (
       <Stack spacing={2}>
         <Typography variant="subtitle1">{describePlanSummary(plan)}</Typography>
+        {freight && (
+          <Typography variant="body2" color="text.secondary">
+            {freight}
+          </Typography>
+        )}
+        {plan.kind === 'order' && plan.mode && (
+          <RadioGroup
+            value={plan.mode}
+            onChange={(event) => patch({ mode: event.target.value as VendorImportMode })}
+            aria-label="What this order is"
+          >
+            {MODE_OPTIONS.map((option) => (
+              <FormControlLabel
+                key={option.value}
+                value={option.value}
+                disabled={busy}
+                control={<Radio size="small" />}
+                label={
+                  <Stack>
+                    <Typography variant="body2">
+                      {option.label}
+                      {plan.mode_default === option.value ? ' (suggested for this file)' : ''}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {option.help}
+                    </Typography>
+                  </Stack>
+                }
+                sx={{ alignItems: 'flex-start', '& .MuiRadio-root': { pt: 0.25 } }}
+              />
+            ))}
+          </RadioGroup>
+        )}
+        {costsKept && <Alert severity="info">{costsKept}</Alert>}
+        {(plan.warnings ?? []).map((warning) => (
+          <Alert key={warning} severity="info">
+            {warning}
+          </Alert>
+        ))}
         {plan.summary.problems > 0 && (
           <Alert severity="warning">
             {plan.summary.problems === 1
@@ -425,8 +503,8 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
                       <TableCell>
                         {order.state === 'unchanged' && 'Already imported'}
                         {order.state === 'locked' && 'Already received, left alone'}
-                        {order.state === 'changed' && 'Will update the open order'}
-                        {order.state === 'new' && 'New order'}
+                        {order.state === 'changed' && (delivered ? 'Will close the open order as delivered' : 'Will update the open order')}
+                        {order.state === 'new' && (delivered ? 'New, recorded as delivered' : 'New order')}
                       </TableCell>
                     </TableRow>
                   );
@@ -436,13 +514,22 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
           </TableContainer>
         )}
 
-        <TableContainer sx={{ maxHeight: 360 }}>
+        <Stack direction="row" spacing={2} alignItems="center" justifyContent="space-between">
+          <Typography variant="body2">{describeRowCounts(plan)}</Typography>
+          {acceptAll && (
+            <Button size="small" variant="outlined" disabled={busy} onClick={() => patch({ accept: confidentRows(plan) })}>
+              {acceptAll}
+            </Button>
+          )}
+        </Stack>
+        <TableContainer sx={{ maxHeight: 480 }}>
           <Table size="small" stickyHeader>
             <TableHead>
               <TableRow>
                 <TableCell padding="checkbox" />
                 <TableCell />
                 <TableCell>Name</TableCell>
+                <TableCell>Match</TableCell>
                 <TableCell>Option</TableCell>
                 <TableCell>SKU</TableCell>
                 <TableCell>Barcode</TableCell>
@@ -452,7 +539,7 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
                 <TableCell>Status</TableCell>
               </TableRow>
             </TableHead>
-            <TableBody>{shown.map(renderRow)}</TableBody>
+            <TableBody>{shown.map((row) => renderRow(row, delivered))}</TableBody>
           </Table>
         </TableContainer>
         {plan.rows.length > visible && (
