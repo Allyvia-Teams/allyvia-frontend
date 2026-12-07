@@ -118,6 +118,23 @@ export interface RationaleGroundTruth {
   method: string | null;
   source: string | null;
   sku?: string | null;
+  // A plain label ("This item's sales, last 28 days"), never the raw key or SKU.
+  // Absent from a backend older than fix/reorder-rationale.
+  label?: string;
+  // The heading the row sits under ("Sales", "Stock"), from its source.
+  group?: string;
+  // An item's 0.00 sales baseline beside a pace above zero: the sale lines
+  // carry no money (an import fault), so the page leaves the row out.
+  unreliable?: boolean;
+}
+
+// One fact behind a reorder card, composed from the engine's stored numbers
+// (agent/reorder_rationale.py). value is already formatted ("7 days", "$66").
+export interface RationaleFact {
+  label: string;
+  value: string;
+  note: string | null;
+  group: string;
 }
 
 export interface RationaleExpectedValue {
@@ -142,8 +159,8 @@ export interface RecommendationRationale {
   rec_type: string;
   engine_version: string;
   generated_at: string | null;
-  // The summary the generator STORED, carried verbatim. Labelled as the model's
-  // words so the UI never presents it as measured fact.
+  // The summary the generator STORED, carried verbatim ("model"), or a reorder
+  // card's why composed from its stored numbers at read time ("computed").
   summary: { text: string; source: string } | null;
   signals: RationaleSignal[];
   ground_truth: RationaleGroundTruth[];
@@ -151,6 +168,9 @@ export interface RecommendationRationale {
   learned_facts: RationaleLearnedFact[];
   // The reorder engine's own showing-its-working block, when present.
   computation: Record<string, unknown> | null;
+  // The reorder engine's working as labelled, grouped facts. Present only on a
+  // reorder card that stored its working; the page falls back to ground_truth.
+  facts?: RationaleFact[];
 }
 
 export interface PendingRecommendationsResponse {

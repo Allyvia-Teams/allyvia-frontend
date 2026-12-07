@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { INSIGHTS_MOCK } from '../mock/insights.mock';
 import type { DetailLoad } from '../rationale';
 import type { Recommendation } from '../types';
-import RationalePanel from './RationalePanel';
+import { rationaleFromAgent } from '../fromAgent';
+import { EMPTY_PAYLOAD, REORDER_PAYLOAD, REORDER_WHY } from '../rationalePayloads.fixture';
+import RationalePanel, { NOTHING_KEPT } from './RationalePanel';
 
 const noop = () => undefined;
 const stripStyles = (html: string) => html.replace(/<style[^>]*>[\s\S]*?<\/style>/g, '');
@@ -97,5 +99,32 @@ describe('RationalePanel', () => {
     expect(html).toMatch(/<button[^>]*aria-disabled="true"[^>]*>[\s\S]*Ask about this/);
     expect(html).toMatch(/coming soon/i);
     expect(render(mara, ready(mara), true)).not.toContain('aria-disabled="true"');
+  });
+});
+
+describe('RationalePanel with live rationale payloads', () => {
+  const card = rec('rec-mara-reorder');
+  const live = (payload: Parameters<typeof rationaleFromAgent>[0]): DetailLoad => ({
+    status: 'ready',
+    detail: rationaleFromAgent(payload)
+  });
+
+  it('shows a reorder card’s why, and each fact under its group, never "Sales history"', () => {
+    const html = render(card, live(REORDER_PAYLOAD));
+    expect(text(html)).toContain(REORDER_WHY);
+    const rows = [...html.matchAll(/<li[^>]*data-fact-row[^>]*>([\s\S]*?)<\/li>/g)].map((m) => text(m[1]));
+    expect(rows[0]).toBe('Sales Selling pace About one a week Over the 28 days it was in stock');
+    expect(rows[4]).toBe('Vendor Delivery time 7 days A default, because no vendor is set for this item');
+    expect(rows).toHaveLength(8);
+    expect(text(html)).not.toContain('Sales history');
+    expect(html).toContain('data-fact-group="Result"');
+  });
+
+  it('says the working was not kept when an old card has neither a why nor facts', () => {
+    const html = render(card, live(EMPTY_PAYLOAD));
+    expect(text(html)).toContain(NOTHING_KEPT);
+    expect(html).not.toContain('data-rationale-why');
+    expect(html).not.toContain('data-rationale-facts');
+    expect(text(html)).toContain('Ask about this');
   });
 });

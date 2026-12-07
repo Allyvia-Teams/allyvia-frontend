@@ -26,6 +26,8 @@ export type Fact = {
   label: string; // "Units sold, last 10 days"
   value: string; // "14" (already formatted for display)
   sub: string; // "2.3x its November average"
+  /** The small heading over the row ("Sales", "Stock"). Absent: the source's own label. */
+  group?: string;
 };
 
 export type PrimaryActionKind = 'purchase_order' | 'shift' | 'markdown' | 'invite' | 'payment';
