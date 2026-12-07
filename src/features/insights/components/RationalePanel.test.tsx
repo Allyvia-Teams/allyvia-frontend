@@ -113,7 +113,7 @@ describe('RationalePanel with live rationale payloads', () => {
     const html = render(card, live(REORDER_PAYLOAD));
     expect(text(html)).toContain(REORDER_WHY);
     const rows = [...html.matchAll(/<li[^>]*data-fact-row[^>]*>([\s\S]*?)<\/li>/g)].map((m) => text(m[1]));
-    expect(rows[0]).toBe('Sales Selling pace About one a week Over the 28 days it was in stock');
+    expect(rows[0]).toBe('Sales Selling pace About one a week Measured over 28 days');
     expect(rows[4]).toBe('Vendor Delivery time 7 days A default, because no vendor is set for this item');
     expect(rows).toHaveLength(8);
     expect(text(html)).not.toContain('Sales history');

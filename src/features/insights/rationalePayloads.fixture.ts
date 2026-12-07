@@ -5,7 +5,7 @@
 import type { RecommendationRationale } from 'api/agent.api';
 
 export const REORDER_WHY =
-  'It has been selling about one a week over the 28 days it was in stock. You have none on hand and none on order. ' +
+  'It has been selling about one a week, measured over 28 days. You have none on hand and none on order. ' +
   'This order has to last 17 days: 7 days for delivery (a default, because no vendor is set for this item), ' +
   '7 days until stock is next checked, and 3 days of safety margin. At that pace you need 3 to get through those 17 days. ' +
   'Restocking protects about $66 of sales over the next three weeks.';
@@ -65,8 +65,8 @@ export const REORDER_PAYLOAD: RecommendationRationale = {
   learned_facts: [],
   computation: { velocity_daily: '0.1429' },
   facts: [
-    { label: 'Selling pace', value: 'About one a week', note: 'Over the 28 days it was in stock', group: 'Sales' },
-    { label: 'Days it was in stock', value: '28 days', note: null, group: 'Sales' },
+    { label: 'Selling pace', value: 'About one a week', note: 'Measured over 28 days', group: 'Sales' },
+    { label: 'Days measured', value: '28 days', note: null, group: 'Sales' },
     { label: 'On hand', value: '0', note: null, group: 'Stock' },
     { label: 'On order', value: '0', note: null, group: 'Stock' },
     { label: 'Delivery time', value: '7 days', note: 'A default, because no vendor is set for this item', group: 'Vendor' },

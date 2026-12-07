@@ -66,8 +66,8 @@ describe('rationaleFromAgent', () => {
     const detail = rationaleFromAgent(REORDER_PAYLOAD);
     expect(detail.rationale.narrative).toBe(REORDER_WHY);
     expect(detail.facts.map((fact) => [fact.group, fact.label, fact.value, fact.sub])).toEqual([
-      ['Sales', 'Selling pace', 'About one a week', 'Over the 28 days it was in stock'],
-      ['Sales', 'Days it was in stock', '28 days', ''],
+      ['Sales', 'Selling pace', 'About one a week', 'Measured over 28 days'],
+      ['Sales', 'Days measured', '28 days', ''],
       ['Stock', 'On hand', '0', ''],
       ['Stock', 'On order', '0', ''],
       ['Vendor', 'Delivery time', '7 days', 'A default, because no vendor is set for this item'],
