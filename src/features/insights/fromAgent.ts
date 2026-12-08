@@ -10,7 +10,7 @@
 // Every field the API does not carry has a TODO(insights-live) naming the gap;
 // data-spec.md section 3 is the same list.
 
-import type { PendingRecommendation, RationaleSignal, RecommendationRationale } from 'api/agent.api';
+import type { PendingRecommendation, RationaleFact, RationaleGroundTruth, RationaleSignal, RecommendationRationale } from 'api/agent.api';
 import { splitLead } from 'ui-component/frame/frame';
 import { humanizeKey } from 'views/dashboard/recommendationSignals';
 
@@ -209,24 +209,105 @@ const signalFacts = (signal: RationaleSignal): Fact[] =>
       sub: humanizeKey(signal.key)
     }));
 
+// A fact's group ("Sales", "Stock", ...) -> the colour family of its tag.
+const FACT_SOURCE_BY_GROUP: Record<string, FactSource> = {
+  Sales: 'sales_history',
+  Stock: 'inventory',
+  Vendor: 'vendor_terms',
+  Result: 'cash',
+  Staffing: 'staffing'
+};
+
+const sourceForGroup = (group: string, fallback: FactSource): FactSource => FACT_SOURCE_BY_GROUP[group] ?? fallback;
+
+/** Rows with the same group sit together, groups in the order they first appear. */
+export const groupedFacts = (facts: Fact[]): Fact[] => {
+  const order: string[] = [];
+  const byGroup = new Map<string, Fact[]>();
+  facts.forEach((fact) => {
+    const key = fact.group ?? `source:${fact.source}`;
+    if (!byGroup.has(key)) {
+      byGroup.set(key, []);
+      order.push(key);
+    }
+    byGroup.get(key)!.push(fact);
+  });
+  return order.flatMap((key) => byGroup.get(key)!);
+};
+
+// --- the reorder engine's facts (agent/reorder_rationale.py) -----------------------
+
+const computedFact = (fact: RationaleFact): Fact => ({
+  source: sourceForGroup(fact.group, 'inventory'),
+  label: fact.label,
+  value: fact.value,
+  sub: fact.note ?? '',
+  group: fact.group
+});
+
+// --- the scoring baselines (ground_truth), as the fallback -----------------------
+
+const MONEY_KINDS = new Set(['sku_revenue', 'company_revenue', 'tier_revenue', 'labor_cost', 'capital_tied']);
+
+const metricKind = (metric: string | null | undefined): string => (metric ?? '').split(':', 1)[0];
+
+const money = (amount: number): string =>
+  amount.toLocaleString('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
+    maximumFractionDigits: 2
+  });
+
+/** A baseline in its unit: money as money, units as whole numbers, days as days. */
+export const baselineValue = (metric: string | null | undefined, value: string): string => {
+  const kind = metricKind(metric);
+  const amount = Number(value);
+  if (!Number.isFinite(amount)) return value;
+  if (MONEY_KINDS.has(kind)) return money(amount);
+  if (kind === 'quantity_on_hand') return Math.round(amount).toLocaleString('en-US');
+  if (kind === 'days_of_cover') {
+    const days = Math.round(amount);
+    return `${days.toLocaleString('en-US')} ${days === 1 ? 'day' : 'days'}`;
+  }
+  return value;
+};
+
+/** The backend's plain label; from an older backend, the metric's kind in words, never the SKU after its colon. */
+const baselineLabel = (row: RationaleGroundTruth): string => row.label || humanizeKey(metricKind(row.metric));
+
+const groundTruthFact = (row: RationaleGroundTruth): Fact => {
+  const source = factSourceFor(row.source);
+  return {
+    source: row.group ? sourceForGroup(row.group, source) : source,
+    label: baselineLabel(row),
+    value: baselineValue(row.metric, row.baseline_value ?? ''),
+    // A labelled row already says its window ("..., last 28 days").
+    sub: row.label ? '' : row.baseline_window_days ? `${row.baseline_window_days}-day baseline` : 'Baseline',
+    ...(row.group ? { group: row.group } : {})
+  };
+};
+
 export const rationaleFromAgent = (rationale: RecommendationRationale): Pick<Recommendation, 'rationale' | 'facts' | 'signalCount'> => {
   const cited = rationale.signals.filter((signal) => signal.cited && !signal.abstained && !signal.unavailable);
-  const groundTruth: Fact[] = rationale.ground_truth
-    .filter((row) => row.metric && row.baseline_value)
-    .map((row) => ({
-      source: factSourceFor(row.source),
-      label: humanizeKey(row.metric ?? ''),
-      value: row.baseline_value ?? '',
-      sub: row.baseline_window_days ? `${row.baseline_window_days}-day baseline` : 'Baseline'
-    }));
+  const computed = rationale.facts ?? [];
+  const facts =
+    computed.length > 0
+      ? computed.map(computedFact)
+      : [
+          ...cited.flatMap(signalFacts),
+          ...rationale.ground_truth.filter((row) => row.metric && row.baseline_value && row.unreliable !== true).map(groundTruthFact)
+        ];
   return {
     rationale: {
+      // Whatever its source: the model's stored words, or a reorder card's why
+      // composed from its stored numbers.
       narrative: rationale.summary?.text ?? '',
       // TODO(insights-live): steps. The rationale endpoint has no ordered
       // steps; an empty list hides the numbered section.
       steps: []
     },
-    facts: [...cited.flatMap(signalFacts), ...groundTruth],
+    facts: groupedFacts(facts),
     signalCount: cited.length
   };
 };

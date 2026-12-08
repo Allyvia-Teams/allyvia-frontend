@@ -38,6 +38,9 @@ const SR_ONLY = {
   whiteSpace: 'nowrap'
 } as const;
 
+/** What the box says when a card kept neither a why nor any facts. */
+export const NOTHING_KEPT = 'We did not keep the working for this suggestion.';
+
 const SectionLabel = ({ children }: { children: ReactNode }) => (
   <Typography
     component="h3"
@@ -55,6 +58,7 @@ function FactRow({ fact }: { fact: Fact }) {
       component="li"
       data-fact-row
       data-fact-source={fact.source}
+      data-fact-group={fact.group}
       sx={{
         display: 'flex',
         justifyContent: 'space-between',
@@ -80,7 +84,7 @@ function FactRow({ fact }: { fact: Fact }) {
               color
             }}
           >
-            {factSourceTheme[fact.source].label}
+            {fact.group ?? factSourceTheme[fact.source].label}
           </Typography>
         </Stack>
         <Typography sx={{ fontSize: '0.875rem', lineHeight: 1.45, color: 'text.primary', mt: 0.25 }}>{fact.label}</Typography>
@@ -134,64 +138,72 @@ export default function RationalePanel({ rec, load, askAvailable, onRetry, onAsk
   } else {
     const { rationale, facts, signalCount } = load.detail;
     const footer = builtFromLine(signalCount, rec.lastChecked);
+    // An old card with neither a why nor any facts: one honest sentence, not a blank column.
+    const nothingKept = !rationale.narrative && rationale.steps.length === 0 && facts.length === 0;
     body = (
       <>
-        <Box sx={GRID}>
-          <Box data-rationale-why>
-            <SectionLabel>Why Allyvia recommends this</SectionLabel>
-            {rationale.narrative && (
-              <Typography sx={{ fontSize: '0.9375rem', lineHeight: 1.65, color: 'text.primary' }}>{rationale.narrative}</Typography>
-            )}
-            {rationale.steps.length > 0 && (
-              <Box component="ol" sx={{ listStyle: 'none', m: 0, mt: 2.5, p: 0, display: 'grid', gap: 1.5 }}>
-                {rationale.steps.map((step, index) => (
-                  <Box component="li" key={step} sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5 }}>
-                    <Box
-                      aria-hidden
-                      sx={{
-                        width: 22,
-                        height: 22,
-                        flexShrink: 0,
-                        borderRadius: '50%',
-                        border: 1,
-                        borderColor: 'divider',
-                        bgcolor: 'background.paper',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
-                        color: 'text.secondary'
-                      }}
-                    >
-                      {index + 1}
+        {nothingKept ? (
+          <Typography data-rationale-empty sx={{ fontSize: '0.9375rem', lineHeight: 1.65, color: 'text.secondary' }}>
+            {NOTHING_KEPT}
+          </Typography>
+        ) : (
+          <Box sx={GRID}>
+            <Box data-rationale-why>
+              <SectionLabel>Why Allyvia recommends this</SectionLabel>
+              {rationale.narrative && (
+                <Typography sx={{ fontSize: '0.9375rem', lineHeight: 1.65, color: 'text.primary' }}>{rationale.narrative}</Typography>
+              )}
+              {rationale.steps.length > 0 && (
+                <Box component="ol" sx={{ listStyle: 'none', m: 0, mt: 2.5, p: 0, display: 'grid', gap: 1.5 }}>
+                  {rationale.steps.map((step, index) => (
+                    <Box component="li" key={step} sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5 }}>
+                      <Box
+                        aria-hidden
+                        sx={{
+                          width: 22,
+                          height: 22,
+                          flexShrink: 0,
+                          borderRadius: '50%',
+                          border: 1,
+                          borderColor: 'divider',
+                          bgcolor: 'background.paper',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '0.75rem',
+                          fontWeight: 600,
+                          color: 'text.secondary'
+                        }}
+                      >
+                        {index + 1}
+                      </Box>
+                      <Typography component="span" sx={{ fontSize: '0.875rem', lineHeight: 1.5, color: 'text.primary', pt: '1px' }}>
+                        {step}
+                      </Typography>
                     </Box>
-                    <Typography component="span" sx={{ fontSize: '0.875rem', lineHeight: 1.5, color: 'text.primary', pt: '1px' }}>
-                      {step}
-                    </Typography>
-                  </Box>
-                ))}
-              </Box>
-            )}
-          </Box>
-
-          <Box data-rationale-facts>
-            <SectionLabel>The facts behind it</SectionLabel>
-            <Box sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: '12px', overflow: 'hidden' }}>
-              {facts.length > 0 ? (
-                <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
-                  {facts.map((fact, index) => (
-                    <FactRow key={`${fact.source}-${fact.label}-${index}`} fact={fact} />
                   ))}
                 </Box>
-              ) : (
-                <Typography sx={{ fontSize: '0.875rem', color: 'text.secondary', p: 2 }}>
-                  No supporting facts were recorded for this recommendation.
-                </Typography>
               )}
             </Box>
+
+            <Box data-rationale-facts>
+              <SectionLabel>The facts behind it</SectionLabel>
+              <Box sx={{ bgcolor: 'background.paper', border: 1, borderColor: 'divider', borderRadius: '12px', overflow: 'hidden' }}>
+                {facts.length > 0 ? (
+                  <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0 }}>
+                    {facts.map((fact, index) => (
+                      <FactRow key={`${fact.source}-${fact.label}-${index}`} fact={fact} />
+                    ))}
+                  </Box>
+                ) : (
+                  <Typography sx={{ fontSize: '0.875rem', color: 'text.secondary', p: 2 }}>
+                    No supporting facts were recorded for this recommendation.
+                  </Typography>
+                )}
+              </Box>
+            </Box>
           </Box>
-        </Box>
+        )}
 
         <Stack
           direction="row"
