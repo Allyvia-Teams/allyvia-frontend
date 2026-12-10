@@ -36,7 +36,7 @@
 // admin-only, and the reason is stated here rather than delivered as a 403 —
 // Session 7's precedent in StockCountList.tsx.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Alert,
@@ -59,6 +59,7 @@ import {
   Typography
 } from '@mui/material';
 import { IconRefresh, IconShoppingCart } from '@tabler/icons-react';
+import { SnackbarKey, useSnackbar } from 'notistack';
 
 import MainCard from 'ui-component/cards/MainCard';
 import AllyviaChip from 'ui-component/common/AllyviaChip';
@@ -70,16 +71,44 @@ import { selectEffectiveRoleType } from 'store/selectors/effectiveRole';
 
 import { Supplier, listSuppliers } from 'api/inventoryPurchasing.api';
 import {
+  answerReorderAsk,
   applySuggestedReorderPoints,
   createPurchaseOrdersFromSuggestions,
   dismissReorderSuggestions,
+  getReorderAsk,
+  getReorderGateSummary,
   listReorderSuggestions,
   regenerateReorderSuggestions
 } from 'api/inventoryReorder.api';
 import { Location, listLocations } from 'api/inventoryStock.api';
 
-import { parseApiError } from './apiErrors';
+import { parseApiError, statusOf } from './apiErrors';
+import ReorderAskSection from './ReorderAskSection';
+import ReorderHeldSections from './ReorderHeldSections';
 import ReorderSuggestionCard from './ReorderSuggestionCard';
+import {
+  ANSWER_UNDO_MS,
+  AskChoice,
+  AskStyle,
+  GateSummary,
+  PendingAnswer,
+  UNDO_LABEL,
+  answerFailedNotice,
+  answerPayload,
+  answerSavedNotice,
+  answerToast,
+  gateLoadProblem,
+  gateQuery,
+  gateSectionsShown,
+  gateSentence,
+  readAskStyles,
+  readGateSummary,
+  readGateVerdict,
+  reorderEmptyState,
+  visibleAskStyles,
+  withAnswer,
+  withoutAnswer
+} from './reorderGate';
 import {
   APPLY_REORDER_POINT_NOTE,
   CreatedPurchaseOrder,
@@ -171,6 +200,20 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
   const [notice, setNotice] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedPurchaseOrder[]>([]);
 
+  // ---- the reorder gate (Fix 1): what the list holds back, and her answers ----
+  const { enqueueSnackbar, closeSnackbar } = useSnackbar();
+  const [gateSummary, setGateSummary] = useState<GateSummary | null>(null);
+  const [askStyles, setAskStyles] = useState<AskStyle[]>([]);
+  const [gateLoading, setGateLoading] = useState(false);
+  const [gateProblem, setGateProblem] = useState<string | null>(null);
+  const [pending, setPending] = useState<PendingAnswer[]>([]);
+  const [heldRefresh, setHeldRefresh] = useState(0);
+  // An answer waits ANSWER_UNDO_MS before it is sent (the server has no "un-answer"); these hold its timer and
+  // toast, and `pendingRef` lets the unmount cleanup send whatever is still waiting.
+  const answerTimers = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; toast: SnackbarKey }>());
+  const pendingRef = useRef<PendingAnswer[]>([]);
+  pendingRef.current = pending;
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -196,6 +239,112 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
   useEffect(() => {
     load();
   }, [load]);
+
+  const gateView = gateSectionsShown({ isAdmin, statuses, supplierId: supplierFilter });
+
+  const loadGate = useCallback(async () => {
+    if (!gateView.shown) return;
+    setGateLoading(true);
+    try {
+      const query = gateQuery(locationFilter);
+      const [summaryBody, askBody] = await Promise.all([getReorderGateSummary(query), getReorderAsk(query)]);
+      setGateSummary(readGateSummary(summaryBody));
+      setAskStyles(readAskStyles(askBody));
+      setGateProblem(null);
+    } catch (err) {
+      setGateSummary(null);
+      setAskStyles([]);
+      setGateProblem(gateLoadProblem(statusOf(err), parseApiError(err).summary));
+    } finally {
+      setGateLoading(false);
+    }
+  }, [gateView.shown, locationFilter]);
+
+  useEffect(() => {
+    loadGate();
+  }, [loadGate]);
+
+  /** Send one answer now. The row stays off the list until the refetch has the server's word on it. */
+  const commitAnswer = useCallback(
+    async (answer: PendingAnswer) => {
+      const entry = answerTimers.current.get(answer.productId);
+      if (entry) {
+        clearTimeout(entry.timer);
+        closeSnackbar(entry.toast);
+        answerTimers.current.delete(answer.productId);
+      }
+      try {
+        const body = await answerReorderAsk({ product_id: answer.productId, choice: answer.choice });
+        setNotice(answerSavedNotice(answer, body));
+        setCreated([]);
+        await Promise.all([load(), loadGate()]);
+        setHeldRefresh((n) => n + 1);
+        onChanged?.();
+      } catch (err) {
+        enqueueSnackbar(answerFailedNotice(answer, parseApiError(err).summary), { variant: 'error' });
+      } finally {
+        setPending((current) => withoutAnswer(current, answer.productId));
+      }
+    },
+    [closeSnackbar, enqueueSnackbar, load, loadGate, onChanged]
+  );
+
+  // The timer calls the LATEST commitAnswer, so a store change inside the Undo window reloads the store on screen.
+  const commitRef = useRef(commitAnswer);
+  commitRef.current = commitAnswer;
+
+  const undoAnswer = useCallback(
+    (productId: string) => {
+      const entry = answerTimers.current.get(productId);
+      if (!entry) return;
+      clearTimeout(entry.timer);
+      closeSnackbar(entry.toast);
+      answerTimers.current.delete(productId);
+      setPending((current) => withoutAnswer(current, productId));
+    },
+    [closeSnackbar]
+  );
+
+  const answerStyle = (style: AskStyle, choice: AskChoice) => {
+    const payload = answerPayload(style, choice);
+    if (!payload) return;
+    const next = withAnswer(pending, askStyles, payload.product_id, choice);
+    const given = next.find((p) => p.productId === payload.product_id);
+    if (!given) return;
+    // Answering the same style again replaces the earlier answer and its timer.
+    const earlier = answerTimers.current.get(payload.product_id);
+    if (earlier) {
+      clearTimeout(earlier.timer);
+      closeSnackbar(earlier.toast);
+    }
+    const toast = enqueueSnackbar(answerToast(given), {
+      variant: 'info',
+      autoHideDuration: ANSWER_UNDO_MS,
+      action: () => (
+        <Button size="small" color="inherit" onClick={() => undoAnswer(payload.product_id)}>
+          {UNDO_LABEL}
+        </Button>
+      )
+    });
+    const timer = setTimeout(() => commitRef.current(given), ANSWER_UNDO_MS);
+    answerTimers.current.set(payload.product_id, { timer, toast });
+    setPending(next);
+  };
+
+  // Leaving the page is not an undo: an answer still in its window is sent at once (one already sent is not).
+  useEffect(() => {
+    const timers = answerTimers.current;
+    return () => {
+      const waiting = pendingRef.current.filter((answer) => timers.has(answer.productId));
+      timers.forEach(({ timer }) => clearTimeout(timer));
+      timers.clear();
+      waiting.forEach((answer) => {
+        answerReorderAsk({ product_id: answer.productId, choice: answer.choice }).catch(() => undefined);
+      });
+    };
+  }, []);
+
+  const shownAskStyles = useMemo(() => visibleAskStyles(askStyles, pending), [askStyles, pending]);
 
   useEffect(() => {
     if (!focusedId || loading) return;
@@ -246,6 +395,11 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
   const dialogPreview = useMemo(() => (dialog?.kind === 'create-po' ? previewPurchaseOrders(dialog.rows) : preview), [dialog, preview]);
   const filtered = statuses.length > 0 || locationFilter !== '' || supplierFilter !== '';
   const heldNote = heldNoteFor(heldLine(inbox.held), inbox.held?.oneOffs);
+  const emptyState = reorderEmptyState({
+    filtered,
+    summary: gateView.shown && !gateLoading ? gateSummary : null,
+    askStyles: shownAskStyles.length
+  });
 
   const toggleSelected = (id: string) =>
     setSelectedIds((current) => (current.includes(id) ? current.filter((entry) => entry !== id) : [...current, id]));
@@ -345,7 +499,8 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
       setCreated([]);
       setNotice(`Suggestions regenerated. ${REGENERATE_NOTE}`);
       setDialog(null);
-      await load();
+      await Promise.all([load(), loadGate()]);
+      setHeldRefresh((n) => n + 1);
       onChanged?.();
     } catch (err) {
       setActionError(parseApiError(err).summary);
@@ -358,7 +513,14 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
     <Stack direction="row" spacing={1} alignItems="center">
       {loading && <CircularProgress size={18} />}
       <Tooltip title="Reload the inbox">
-        <IconButton size="small" onClick={load}>
+        <IconButton
+          size="small"
+          onClick={() => {
+            load();
+            loadGate();
+            setHeldRefresh((n) => n + 1);
+          }}
+        >
           <IconRefresh size={18} />
         </IconButton>
       </Tooltip>
@@ -606,12 +768,8 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
         skeletonType="list"
         items={3}
         height="auto"
-        title={filtered ? 'No suggestions match these filters' : 'Nothing to reorder'}
-        description={
-          filtered
-            ? 'Clear a filter, or widen the status selection to include dismissed, ordered and superseded suggestions.'
-            : 'The engine has no live suggestions for your company. Regenerate to recompute from today’s stock and sales.'
-        }
+        title={emptyState.title}
+        description={emptyState.description}
       >
         <Stack spacing={1.5}>
           {inbox.items.map((suggestion) => (
@@ -625,6 +783,7 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
               onApplyReorderPoint={(row) => openDialog({ kind: 'apply', rows: [row] })}
               onDismiss={(row) => openDialog({ kind: 'dismiss', rows: [row] })}
               focused={suggestion.id === focusedId}
+              gateSentence={gateSentence(readGateVerdict(suggestion.gate))}
               onOpenPurchaseOrder={(row) => navigate(purchaseOrderRoute(row.purchase_order_id))}
             />
           ))}
@@ -636,6 +795,19 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
           {heldNote}
         </Typography>
       ) : null}
+      {/* ---- the reorder gate (Fix 1): what the list holds back, in the prompt's order ---- */}
+      {gateView.note && (
+        <Typography variant="caption" color="text.secondary">
+          {gateView.note}
+        </Typography>
+      )}
+      {gateView.shown && gateProblem && <Alert severity="warning">{gateProblem}</Alert>}
+      {gateView.shown && gateSummary?.on && (
+        <>
+          <ReorderAskSection styles={shownAskStyles} loading={gateLoading} problem={null} onAnswer={answerStyle} />
+          <ReorderHeldSections summary={gateSummary} locationId={locationFilter} refreshKey={heldRefresh} />
+        </>
+      )}
     </Stack>
   );
 
