@@ -68,6 +68,8 @@ export interface ReorderSuggestionCardProps {
    * relative to the ones above it.
    */
   focused?: boolean;
+  /** The reorder gate's sentence (Fix 1): why this row is a repeat item worth restocking. Empty draws nothing. */
+  gateSentence?: string;
 }
 
 /** SKU, size and colour — whichever the variant actually has. */
@@ -86,7 +88,8 @@ export default function ReorderSuggestionCard({
   onApplyReorderPoint,
   onDismiss,
   onOpenPurchaseOrder,
-  focused = false
+  focused = false,
+  gateSentence = ''
 }: ReorderSuggestionCardProps) {
   const theme = useTheme();
   const rationale = suggestion.rationale;
@@ -148,6 +151,11 @@ export default function ReorderSuggestionCard({
                   last month" from reading as a bug. */}
               {suggestion.supplier_name ? `Usually bought from ${suggestion.supplier_name}` : 'No vendor on record'}
             </Typography>
+            {gateSentence && (
+              <Typography variant="body2" sx={{ mt: 0.5 }} data-testid="reorder-gate-sentence">
+                {gateSentence}
+              </Typography>
+            )}
           </Box>
 
           <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap justifyContent="flex-end">

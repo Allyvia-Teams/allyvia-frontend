@@ -15,7 +15,7 @@ import axiosServices from 'utils/axios';
 
 const BASE_URL = '/inventory';
 
-export type ReorderStatus = 'suggested' | 'dismissed' | 'ordered' | 'superseded';
+export type ReorderStatus = 'suggested' | 'dismissed' | 'ordered' | 'superseded' | 'held';
 
 export interface ReorderSuggestion {
   id: string;
@@ -50,6 +50,8 @@ export interface ReorderSuggestion {
   purchase_order_number: string | null;
   dismissal_reason: string;
   generated_at: string;
+  /** The reorder gate's verdict (Fix 1), only on a row it judged. Read via reorderGate.ts::readGateVerdict. */
+  gate?: unknown;
 }
 
 /** `query` must come from reorder.ts — a malformed uuid filter would 500. */
@@ -88,5 +90,31 @@ export const applySuggestedReorderPoints = async (payload: unknown): Promise<unk
  */
 export const regenerateReorderSuggestions = async (): Promise<unknown> => {
   const response = await axiosServices.post(`${BASE_URL}/reorder-suggestions/regenerate/`, {});
+  return response.data;
+};
+
+// ---------------------------------------------------------------------------
+// The reorder gate (Fix 1): what the list holds back, and her answer.
+// Admin-only routes; `query` comes from reorderGate.ts (`?location_id=` uuid only).
+// ---------------------------------------------------------------------------
+
+/** GET reorder-suggestions/summary/ : how many suggestions land in each pile, and why. */
+export const getReorderGateSummary = async (query = ''): Promise<unknown> => {
+  const response = await axiosServices.get(`${BASE_URL}/reorder-suggestions/summary/${query ? `?${query}` : ''}`);
+  return response.data;
+};
+
+/** GET reorder-suggestions/ask/ : "Bring it back?", one row per style at a store. */
+export const getReorderAsk = async (query = ''): Promise<unknown> => {
+  const response = await axiosServices.get(`${BASE_URL}/reorder-suggestions/ask/${query ? `?${query}` : ''}`);
+  return response.data;
+};
+
+/**
+ * POST reorder-suggestions/ask/answer/ {product_id, choice}. Stored on the style, at every store; there is no
+ * route that takes an answer back, which is why the inbox holds it behind an Undo window before sending it.
+ */
+export const answerReorderAsk = async (payload: unknown): Promise<unknown> => {
+  const response = await axiosServices.post(`${BASE_URL}/reorder-suggestions/ask/answer/`, payload);
   return response.data;
 };

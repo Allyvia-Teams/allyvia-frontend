@@ -88,6 +88,8 @@ export interface ReorderSuggestion {
   purchase_order_number?: string | null;
   dismissal_reason?: string;
   generated_at?: string;
+  /** The reorder gate's verdict (Fix 1), only on a row it judged. Read via reorderGate.ts::readGateVerdict. */
+  gate?: unknown;
 }
 
 /** The 20-key working. Typed loosely on purpose — every read below is guarded. */
