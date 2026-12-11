@@ -9,6 +9,7 @@ import {
   UpdateRegisterSettingsPayload,
   UpdateEventPromosPayload,
   UpdateOneOffPayload,
+  UpdateRecurringOnlyPayload,
   TeamMember,
   TeamRoleType,
   ModulePermissions,
@@ -72,6 +73,12 @@ export async function updateEventPromos(companyId: string, payload: UpdateEventP
 // One-off items (Settings > Store rules) -- the same endpoint, one key (0 is off). Admin only server-side.
 
 export async function updateOneOffSettings(companyId: string, payload: UpdateOneOffPayload): Promise<CompanyBusinessInfo> {
+  const { data } = await axiosServices.put<CompanyBusinessInfo>(`/company/${companyId}/`, payload);
+  return data;
+}
+
+/** The recurring switch on Settings > Store rules (recurring items R1): sends the one key it owns. */
+export async function updateRecurringOnlySettings(companyId: string, payload: UpdateRecurringOnlyPayload): Promise<CompanyBusinessInfo> {
   const { data } = await axiosServices.put<CompanyBusinessInfo>(`/company/${companyId}/`, payload);
   return data;
 }

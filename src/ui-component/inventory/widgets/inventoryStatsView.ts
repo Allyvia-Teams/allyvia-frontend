@@ -6,6 +6,8 @@ export interface StatsItem {
   unit_price?: number | null;
   reorder_point?: number | null;
   item_type?: string | null;
+  /** Recurring items R2, only while the company's switch is on. */
+  stock_state?: string | null;
 }
 
 export interface StatsTile {
@@ -76,7 +78,10 @@ export function buildInventoryStatsView(input: {
   // correct its predicate, so the tile now says so instead of guessing.
   const lowStock = summary?.low_stock ?? UNKNOWN;
 
-  const outOfStock = summary?.out_of_stock ?? items.filter((i) => isStocked(i) && qoh(i) === 0).length;
+  // Recurring items R6: when the server sends states it also owns the count. A page of items cannot count the shop,
+  // and its zero-on-hand rows include sold-through one-time items, so a missing field reads as unknown then.
+  const serverStates = items.some((i) => typeof i.stock_state === 'string');
+  const outOfStock = summary?.out_of_stock ?? (serverStates ? UNKNOWN : items.filter((i) => isStocked(i) && qoh(i) === 0).length);
 
   // `!= null`, not truthiness: a real valuation of 0 must render as $0.00
   // rather than falling through to the items list.
@@ -90,7 +95,7 @@ export function buildInventoryStatsView(input: {
     tiles: [
       { title: 'Unique Items / Total QOH', value: `${uniqueItems} / ${totalQoh}`, theme: 'default' },
       { title: 'Low Stock Alerts', value: lowStock, theme: lowStock === 0 ? 'default' : 'warning' },
-      { title: 'Out of Stock', value: outOfStock, theme: outOfStock === 0 ? 'default' : 'alert' },
+      { title: 'Out of Stock', value: outOfStock, theme: outOfStock === 0 || outOfStock === UNKNOWN ? 'default' : 'alert' },
       { title: 'Inventory Value', value: currency.format(totalValue || 0), theme: totalValue === 0 ? 'default' : 'success' }
     ],
     errorLabel

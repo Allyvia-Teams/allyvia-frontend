@@ -129,8 +129,12 @@ export const sortLevels = (levels: StockLevelRow[]): StockLevelRow[] =>
     return a.location_name.localeCompare(b.location_name);
   });
 
-/** Low-stock highlighting for a matrix cell or a level chip. */
-export type StockSeverity = 'out' | 'low' | 'ok';
+/**
+ * Low-stock highlighting for a matrix cell or a level chip. `sold_through` (recurring items R6) comes only from the
+ * server's `stock_state` or `recurring.levelSeverity`: a one-time item at 0 is done, not out. `stockSeverity` below
+ * never returns it.
+ */
+export type StockSeverity = 'out' | 'low' | 'ok' | 'sold_through';
 
 export const stockSeverity = (quantity: number, reorderPoint: number | null | undefined): StockSeverity => {
   if (quantity <= 0) return 'out';

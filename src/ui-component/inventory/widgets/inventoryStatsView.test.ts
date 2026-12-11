@@ -101,3 +101,21 @@ describe('buildInventoryStatsView', () => {
     expect(tile(view, 'Inventory Value').value).toBe('$0.00');
   });
 });
+
+describe('buildInventoryStatsView with server stock states (recurring items R6)', () => {
+  it("shows the server's counts and never recomputes them", () => {
+    const items = [makeItem({ quantity_on_hand: 0, stock_state: 'sold_through' }), makeItem({ quantity_on_hand: 0, stock_state: 'out' })];
+    const view = buildInventoryStatsView({ ...ok, summary, items });
+    expect(tile(view, 'Out of Stock').value).toBe(3);
+    expect(tile(view, 'Low Stock').value).toBe(7);
+  });
+
+  it('reads unknown, not a page count, when the summary lacks the field', () => {
+    const items = [makeItem({ quantity_on_hand: 0, stock_state: 'sold_through' }), makeItem({ quantity_on_hand: 0, stock_state: 'out' })];
+    const partial = { ...summary, out_of_stock: undefined } as unknown as InventorySummary;
+    expect(tile(buildInventoryStatsView({ ...ok, summary: partial, items }), 'Out of Stock').value).toBe('—');
+    // Without states the fallback still counts the page, as before.
+    const plain = [makeItem({ quantity_on_hand: 0 }), makeItem({ quantity_on_hand: 0 })];
+    expect(tile(buildInventoryStatsView({ ...ok, summary: partial, items: plain }), 'Out of Stock').value).toBe(2);
+  });
+});

@@ -17,6 +17,11 @@
  * their own list and would otherwise be reported twice — the same split the
  * server's alerts endpoint makes, and for the same reason. Neither ever
  * substitutes a client count for a server one: see `buildInventoryStatsView`.
+ *
+ * Recurring items R6: while a company's switch is on, the server sends each
+ * item's `stock_state` and the surfaces read that instead (see
+ * `views/inventory/recurring.ts`). These functions are the fallback for a
+ * payload that carries no state.
  */
 
 export interface LowStockCandidate {

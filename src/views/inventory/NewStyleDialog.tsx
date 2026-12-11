@@ -13,11 +13,13 @@ import {
   Alert,
   Box,
   Button,
+  Checkbox,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   Divider,
+  FormControlLabel,
   Grid,
   Stack,
   Table,
@@ -32,6 +34,7 @@ import {
 
 import { createProduct } from 'api/inventoryStock.api';
 
+import { RECURRING_HELP, RECURRING_LABEL } from './recurring';
 import { GeneratedVariant, generateMatrix, parseAxisInput, skuToken, suggestSku, toCreatePayload, validateMatrix } from './matrix';
 
 export interface NewStyleDialogProps {
@@ -50,6 +53,7 @@ export default function NewStyleDialog({ open, onClose, onCreated, onDraft, init
   const [category, setCategory] = useState('');
   const [brand, setBrand] = useState('');
   const [season, setSeason] = useState('');
+  const [recurring, setRecurring] = useState(false);
   const [sizesInput, setSizesInput] = useState('');
   const [colorsInput, setColorsInput] = useState('');
   const [defaultPrice, setDefaultPrice] = useState('');
@@ -78,6 +82,7 @@ export default function NewStyleDialog({ open, onClose, onCreated, onDraft, init
     setCategory('');
     setBrand('');
     setSeason('');
+    setRecurring(false);
     setSizesInput('');
     setColorsInput('');
     setDefaultPrice('');
@@ -99,7 +104,7 @@ export default function NewStyleDialog({ open, onClose, onCreated, onDraft, init
 
   const submit = async () => {
     if (!validation.valid || !name.trim() || !styleCode.trim()) return;
-    const payload = toCreatePayload({ name, styleCode, category, brand, season }, variants);
+    const payload = toCreatePayload({ name, styleCode, category, brand, season, recurring }, variants);
     if (onDraft) {
       onDraft(payload);
       reset();
@@ -170,6 +175,15 @@ export default function NewStyleDialog({ open, onClose, onCreated, onDraft, init
                 onChange={(event) => setSeason(event.target.value)}
                 helperText="e.g. SS26"
               />
+            </Grid>
+            <Grid size={12}>
+              <FormControlLabel
+                control={<Checkbox size="small" checked={recurring} onChange={(event) => setRecurring(event.target.checked)} />}
+                label={<Typography variant="body2">{RECURRING_LABEL}</Typography>}
+              />
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 3.75 }}>
+                {RECURRING_HELP}
+              </Typography>
             </Grid>
           </Grid>
 

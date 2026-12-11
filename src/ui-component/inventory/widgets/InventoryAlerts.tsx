@@ -2,6 +2,7 @@ import React from 'react';
 import { Typography, Box, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, Tab } from '@mui/material';
 import { useSelector } from '../../../store';
 import { isOutOfStock, isStockAlertItem, isStockedItem } from 'utils/lowStock';
+import { alertBuckets, hasServerStates } from 'views/inventory/recurring';
 
 export const InventoryAlertsPanel: React.FC = () => {
   const items = useSelector((s) => s.inventory.items);
@@ -9,8 +10,19 @@ export const InventoryAlertsPanel: React.FC = () => {
   // (ALL-98). This used to read `(i.reorder_point || 0)`, so an item with no
   // reorder point was compared against zero, and `> 0` hid the empty shelves
   // that most need reordering.
-  const lowStock = React.useMemo(() => items.filter((i: any) => isStockedItem(i) && isStockAlertItem(i)), [items]);
-  const outOfStock = React.useMemo(() => items.filter((i: any) => isStockedItem(i) && isOutOfStock(i)), [items]);
+  //
+  // Recurring items R6: while the company's switch is on the server sends each item's `stock_state`, and that is the
+  // answer (a one-time item at 0 is sold through and belongs on neither list). The rule above is the fallback for a
+  // payload without states.
+  const serverStates = React.useMemo(() => hasServerStates(items as any[]), [items]);
+  const lowStock = React.useMemo(
+    () => (serverStates ? alertBuckets(items as any[]).low : items.filter((i: any) => isStockedItem(i) && isStockAlertItem(i))),
+    [items, serverStates]
+  );
+  const outOfStock = React.useMemo(
+    () => (serverStates ? alertBuckets(items as any[]).out : items.filter((i: any) => isStockedItem(i) && isOutOfStock(i))),
+    [items, serverStates]
+  );
 
   // Toggle via Tabs (0: Low, 1: Out)
   const [tab, setTab] = React.useState(0);

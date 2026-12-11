@@ -172,9 +172,19 @@ export const validateMatrix = (variants: GeneratedVariant[]): MatrixValidation =
 
 /** The payload shape POST /inventory/products/ expects. */
 export const toCreatePayload = (
-  style: { name: string; styleCode: string; category?: string; brand?: string; season?: string; description?: string },
+  style: {
+    name: string;
+    styleCode: string;
+    category?: string;
+    brand?: string;
+    season?: string;
+    description?: string;
+    /** The "Recurring" tick (R6). Sent as `is_core: true` only when ticked, so an unticked body is unchanged. */
+    recurring?: boolean;
+  },
   variants: GeneratedVariant[]
 ) => ({
+  ...(style.recurring ? { is_core: true } : {}),
   name: style.name.trim(),
   style_code: style.styleCode.trim(),
   category: (style.category || '').trim(),

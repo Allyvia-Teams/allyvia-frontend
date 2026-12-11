@@ -2,6 +2,8 @@
 // Main Inventory Management Page using AllyviaPaginatedTable
 
 import React from 'react';
+import { useSnackbar } from 'notistack';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import {
   Box,
@@ -65,6 +67,9 @@ import {
 } from 'ui-component/inventory';
 import { withGarmentFields } from './garmentFields';
 import StockAdjustDialog from './StockAdjustDialog';
+import { bulkDone, itemIdsFrom, quantityTone, recurringCell, recurringError, recurringPayload } from './recurring';
+import { RECURRING_QUERY_KEY } from './useRecurringSummary';
+import { setRecurring } from 'api/inventoryRecurring.api';
 import { withoutParam } from './tabs';
 
 /** Wait this long after the last keystroke before asking the server. */
@@ -100,6 +105,9 @@ const InventoryPage: React.FC = () => {
   const [selectedItem, setSelectedItem] = React.useState<any>(null);
   const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
   const [bulkPrintOpen, setBulkPrintOpen] = React.useState(false);
+  const [markingRecurring, setMarkingRecurring] = React.useState(false);
+  const { enqueueSnackbar } = useSnackbar();
+  const queryClient = useQueryClient();
 
   // Delete confirmation state
   const [deleteConfirmOpen, setDeleteConfirmOpen] = React.useState(false);
@@ -386,6 +394,24 @@ const InventoryPage: React.FC = () => {
     }
   };
 
+  // The bulk tick (R6): the selected items (each item with a style sets its style), counted by the server.
+  const markRecurring = async (recurring: boolean) => {
+    const payload = recurringPayload({ itemIds: itemIdsFrom(selectedIds) }, recurring);
+    if (!payload) return;
+    setMarkingRecurring(true);
+    try {
+      const body = await setRecurring(payload);
+      enqueueSnackbar(bulkDone(body, recurring), { variant: 'success' });
+      await queryClient.invalidateQueries({ queryKey: RECURRING_QUERY_KEY });
+      dispatch(fetchInventoryItems() as any);
+      dispatch(fetchInventorySummary() as any);
+    } catch (err: unknown) {
+      enqueueSnackbar(recurringError(err), { variant: 'error' });
+    } finally {
+      setMarkingRecurring(false);
+    }
+  };
+
   // Define column configuration for inventory items
   const inventoryColumns: TableColumnConfig[] = [
     {
@@ -527,7 +553,7 @@ const InventoryPage: React.FC = () => {
       renderCell: (params: any) => {
         const itemType = params.row.item_type;
         const quantity = params.value;
-        const reorderPoint = params.row.reorder_point || 0;
+        const reorderPoint = params.row.reorder_point ?? null;
 
         // Service and NonInventory items don't have quantity
         if (itemType === 'Service' || itemType === 'NonInventory') {
@@ -538,14 +564,11 @@ const InventoryPage: React.FC = () => {
           );
         }
 
-        const getQuantityColor = (qty: number, reorder: number) => {
-          if (qty === 0) return 'error.main';
-          if (qty <= reorder) return '#E65100'; // Dark orange - more readable than yellow
-          return 'text.primary';
-        };
+        // The server's flag when it sent one (recurring items R6); otherwise the reorder-point rule.
+        const color = quantityTone({ quantity_on_hand: quantity, reorder_point: reorderPoint, stock_state: params.row.stock_state });
 
         return (
-          <Typography variant="body2" fontWeight="bold" color={getQuantityColor(quantity, reorderPoint)}>
+          <Typography variant="body2" fontWeight="bold" color={color}>
             {quantity}
           </Typography>
         );
@@ -668,6 +691,21 @@ const InventoryPage: React.FC = () => {
         );
       }
     },
+    // The Recurring column (R6), only while the server sends the tick (the company's switch is on).
+    ...(rows.some((row) => recurringCell(row as { is_recurring?: boolean }) !== null)
+      ? [
+          {
+            field: 'is_recurring',
+            headerName: 'Recurring',
+            width: 120,
+            renderCell: (params: any) => (
+              <Typography variant="body2" color={params.row.is_recurring ? 'text.primary' : 'text.secondary'}>
+                {recurringCell(params.row) ?? '—'}
+              </Typography>
+            )
+          } as TableColumnConfig
+        ]
+      : []),
     {
       field: 'location',
       headerName: 'Location',
@@ -937,6 +975,22 @@ const InventoryPage: React.FC = () => {
             </Button>
             <Button variant="outlined" size="small" disabled={!selectedIds.length} onClick={() => setBulkPrintOpen(true)}>
               Print selected labels{selectedIds.length ? ` (${selectedIds.length})` : ''}
+            </Button>
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={!selectedIds.length || markingRecurring}
+              onClick={() => void markRecurring(true)}
+            >
+              Mark recurring
+            </Button>
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={!selectedIds.length || markingRecurring}
+              onClick={() => void markRecurring(false)}
+            >
+              Not recurring
             </Button>
             <Tooltip title="Export">
               <IconButton

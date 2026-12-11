@@ -189,6 +189,13 @@ describe('toCreatePayload', () => {
     expect(payload.variants[0].unit_price).toBe(120.5);
     expect(payload.variants[0].cost_price).toBe(48);
   });
+
+  it('carries the Recurring tick only when ticked (R6), so an unticked body is unchanged', () => {
+    const variants = generateMatrix('LS-100', { sizes: ['S'], colors: [] }, { unitPrice: '1', costPrice: '1' });
+    expect(toCreatePayload({ name: 'Shirt', styleCode: 'LS-100', recurring: true }, variants).is_core).toBe(true);
+    expect('is_core' in toCreatePayload({ name: 'Shirt', styleCode: 'LS-100', recurring: false }, variants)).toBe(false);
+    expect('is_core' in toCreatePayload({ name: 'Shirt', styleCode: 'LS-100' }, variants)).toBe(false);
+  });
 });
 
 describe('toGrid', () => {

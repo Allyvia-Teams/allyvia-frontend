@@ -55,6 +55,7 @@ import { canOpenPlan, INSIGHTS_TO_PLAN } from '../flowLinks';
 import { onOrderQuery, purchaseOrderListQuery } from '../purchasing';
 import { normalizeReorderResponse, REORDER_FOCUS_PARAM, reorderListQuery, type ReorderSuggestion } from '../reorder';
 import ReorderInbox from '../ReorderInbox';
+import { useRecurringEnabled } from '../useRecurringSummary';
 import { inventoryHref, PO_ATTENTION_QUERY_KEY } from '../tabs';
 import {
   BAND_LABELS,
@@ -112,6 +113,8 @@ export default function TodayTab() {
   const openInbox = searchParams.has(REORDER_FOCUS_PARAM) || searchParams.has('status');
 
   // ---- the three strip reads + the inbox for banding ----
+  // The recurring switch (R6) changes only the words under the Low and Out tiles.
+  const recurringOnly = useRecurringEnabled();
   const overview = useQuery({
     queryKey: TODAY_OVERVIEW_QUERY_KEY,
     queryFn: () => AnalyticsAPI.Inventory.getOverview('summary'),
@@ -208,7 +211,7 @@ export default function TodayTab() {
   };
 
   // ---- the strip ----
-  const tiles = healthTiles(overview.data?.summary ?? null, onOrder.data ?? null, orders.data ?? null, new Date());
+  const tiles = healthTiles(overview.data?.summary ?? null, onOrder.data ?? null, orders.data ?? null, new Date(), recurringOnly);
   const tileSource = (key: HealthTile['key']) =>
     key === 'on_order'
       ? { failed: onOrderFailed, refetch: onOrder.refetch }

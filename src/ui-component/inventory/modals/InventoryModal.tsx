@@ -18,7 +18,9 @@ import {
   Autocomplete,
   Collapse,
   Link,
-  Stack
+  Stack,
+  Checkbox,
+  FormControlLabel
 } from '@mui/material';
 import { IconX, IconPackage, IconAlertTriangle, IconChevronDown, IconChevronRight } from '@tabler/icons-react';
 import { fieldValue, integerOrNull, numberOrNull } from 'utils/numericField';
@@ -55,6 +57,7 @@ import {
   type GarmentFormState
 } from '../../../views/inventory/itemForm';
 import { submitItem } from '../../../views/inventory/itemSubmit';
+import { RECURRING_HELP, RECURRING_LABEL, itemRecurringControl, itemRecurringPatch, onStyleLine } from '../../../views/inventory/recurring';
 
 interface InventoryModalProps {
   open: boolean;
@@ -140,6 +143,10 @@ const InventoryModal: React.FC<InventoryModalProps> = ({ open, onClose, mode, it
   const [skuEdited, setSkuEdited] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // The Recurring tick (R6). `recurringTouched` is whether she clicked it: with the stored tick unknown (the switch
+  // off sends no read for an item without a style) only a click says what she wants.
+  const [recurringTicked, setRecurringTicked] = useState(false);
+  const [recurringTouched, setRecurringTouched] = useState(false);
 
   // Get categories based on current item type
   const categories = getCategoriesByItemType(formData.item_type || 'Inventory');
@@ -151,6 +158,7 @@ const InventoryModal: React.FC<InventoryModalProps> = ({ open, onClose, mode, it
   const chosenStyle = styles.find((style) => style.id === garment.styleId) || null;
   /** The style the item already belongs to, in edit mode. */
   const existingStyle = item?.product || null;
+  const recurringControl = itemRecurringControl(item, mode);
   const sizeControl = sizeControlFor(scale);
   const colorOptions = distinctColors(styles);
 
@@ -194,6 +202,9 @@ const InventoryModal: React.FC<InventoryModalProps> = ({ open, onClose, mode, it
       setGarmentDetailsOpen(false);
       setMoreDetailsOpen(false);
       setOpeningQty(0);
+      const control = itemRecurringControl(item, mode);
+      setRecurringTicked(control.kind === 'checkbox' ? control.checked : false);
+      setRecurringTouched(false);
 
       if (mode === 'edit' && item) {
         setSavedItem(item);
@@ -576,7 +587,8 @@ const InventoryModal: React.FC<InventoryModalProps> = ({ open, onClose, mode, it
               category: formData.category,
               unit_price: formData.unit_price,
               cost_price: formData.cost_price,
-              opening_qty: openingQty ?? 0
+              opening_qty: openingQty ?? 0,
+              recurring: recurringTicked
             },
             garment
           )
@@ -595,11 +607,14 @@ const InventoryModal: React.FC<InventoryModalProps> = ({ open, onClose, mode, it
         const result = await dispatch(
           updateInventoryItem({
             itemId: item.id,
-            itemData: buildItemUpdatePayload(formData as unknown as Record<string, unknown>, {
-              size: garment.size,
-              sizeValues: garment.sizeValues,
-              color: garment.color
-            }) as any
+            itemData: {
+              ...buildItemUpdatePayload(formData as unknown as Record<string, unknown>, {
+                size: garment.size,
+                sizeValues: garment.sizeValues,
+                color: garment.color
+              }),
+              ...(isInventory ? itemRecurringPatch(recurringControl, recurringTicked, recurringTouched) : {})
+            } as any
           }) as any
         ).unwrap();
         setSavedItem(result.item);
@@ -647,9 +662,15 @@ const InventoryModal: React.FC<InventoryModalProps> = ({ open, onClose, mode, it
   };
 
   // Check stock status (only for edit mode and Inventory items)
-  const isLowStock =
-    mode === 'edit' && isInventory && formData.quantity_on_hand <= (formData.reorder_point ?? 0) && formData.quantity_on_hand > 0;
-  const isOutOfStock = mode === 'edit' && isInventory && formData.quantity_on_hand === 0;
+  // The server's flag when it sent one (recurring items R2): a one-time item at 0 is sold through, not out.
+  const serverState = item?.stock_state;
+  const hasServerState = typeof serverState === 'string';
+  const isLowStock = hasServerState
+    ? mode === 'edit' && isInventory && serverState === 'low'
+    : mode === 'edit' && isInventory && formData.quantity_on_hand <= (formData.reorder_point ?? 0) && formData.quantity_on_hand > 0;
+  const isOutOfStock = hasServerState
+    ? mode === 'edit' && isInventory && serverState === 'out'
+    : mode === 'edit' && isInventory && formData.quantity_on_hand === 0;
 
   // Modal configuration based on mode
   const modalConfig = {
@@ -1271,6 +1292,38 @@ const InventoryModal: React.FC<InventoryModalProps> = ({ open, onClose, mode, it
                     </Select>
                   </FormControl>
                 </Grid>
+
+                {/* The Recurring tick (R6): on the item when it has no style, read only from the style otherwise. */}
+                {isInventory && recurringControl.kind === 'checkbox' && (
+                  <Grid size={12}>
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          size="small"
+                          checked={recurringTicked}
+                          onChange={(e) => {
+                            setRecurringTicked(e.target.checked);
+                            setRecurringTouched(true);
+                          }}
+                        />
+                      }
+                      label={<Typography variant="body2">{RECURRING_LABEL}</Typography>}
+                    />
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 3.75 }}>
+                      {RECURRING_HELP}
+                    </Typography>
+                  </Grid>
+                )}
+                {isInventory && recurringControl.kind === 'on_style' && (
+                  <Grid size={12}>
+                    <Typography variant="body2" fontWeight={600}>
+                      {RECURRING_LABEL}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                      {onStyleLine(recurringControl.recurring)}
+                    </Typography>
+                  </Grid>
+                )}
               </Grid>
             </Grid>
           )}
