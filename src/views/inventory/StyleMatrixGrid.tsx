@@ -12,11 +12,14 @@ import { Box, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Too
 import { ProductVariant } from 'api/inventoryStock.api';
 
 import { toGrid } from './matrix';
-import { formatQuantity, stockSeverity } from './stockFormat';
+import { formatQuantity, type StockSeverity } from './stockFormat';
+import { onHandLabel, severityNote, variantSeverity } from './recurring';
 
-const cellSx = (severity: ReturnType<typeof stockSeverity>) => {
+const cellSx = (severity: StockSeverity) => {
   if (severity === 'out') return { bgcolor: 'error.light', color: 'error.dark', fontWeight: 700 };
   if (severity === 'low') return { bgcolor: 'warning.light', color: 'warning.dark', fontWeight: 700 };
+  // A one-time item that sold out is done (recurring items R6): quiet, not a warning.
+  if (severity === 'sold_through') return { color: 'text.secondary' };
   return {};
 };
 
@@ -34,7 +37,7 @@ export default function StyleMatrixGrid({ variants, onSelectVariant }: StyleMatr
     return (
       <Stack spacing={1}>
         {variants.map((variant) => {
-          const severity = stockSeverity(variant.quantity_on_hand, variant.reorder_point);
+          const severity = variantSeverity(variant);
           return (
             <Stack
               key={variant.inventory_item_id}
@@ -49,7 +52,7 @@ export default function StyleMatrixGrid({ variants, onSelectVariant }: StyleMatr
               </Typography>
               <Chip
                 size="small"
-                label={`${formatQuantity(variant.quantity_on_hand)} on hand`}
+                label={onHandLabel(formatQuantity(variant.quantity_on_hand), severity)}
                 color={severity === 'out' ? 'error' : severity === 'low' ? 'warning' : 'default'}
                 variant={severity === 'ok' ? 'outlined' : 'filled'}
               />
@@ -87,13 +90,13 @@ export default function StyleMatrixGrid({ variants, onSelectVariant }: StyleMatr
                     </TableCell>
                   );
                 }
-                const severity = stockSeverity(variant.quantity_on_hand, variant.reorder_point);
+                const severity = variantSeverity(variant);
                 return (
                   <Tooltip
                     key={size}
                     title={`${variant.sku ?? variant.name}${
                       variant.reorder_point !== null ? ` · reorder at ${variant.reorder_point}` : ''
-                    }`}
+                    }${severityNote(severity)}`}
                   >
                     <TableCell
                       align="center"

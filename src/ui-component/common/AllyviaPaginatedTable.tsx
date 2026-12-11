@@ -155,6 +155,32 @@ export function AllyviaPaginatedTable({
     }
   }, [title]);
 
+  // A column that appears after mount (one that only exists once data has loaded, like the Items grid's Recurring
+  // column, R6). With no saved choice the default is every column, so it is shown. With a saved choice it is shown
+  // the first time this table ever offers it, and written into that choice so the effect below keeps it; the fields
+  // ever offered are remembered, so a column the user hides afterwards stays hidden.
+  React.useEffect(() => {
+    const fields = columns.map((col) => col.field);
+    let known: string[] = [];
+    try {
+      known = JSON.parse(localStorage.getItem(getStorageKey('known_columns')) || 'null') ?? [];
+    } catch {
+      known = [];
+    }
+    const unknown = fields.filter((field) => !known.includes(field));
+    if (unknown.length > 0) localStorage.setItem(getStorageKey('known_columns'), JSON.stringify([...known, ...unknown]));
+    const saved = localStorage.getItem(getStorageKey('visible_columns'));
+    const toShow = saved ? (known.length > 0 ? unknown : []) : fields;
+    if (toShow.length === 0) return;
+    setVisibleColumns((current) => {
+      const missing = toShow.filter((field) => !current.includes(field));
+      if (missing.length === 0) return current;
+      const next = [...current, ...missing];
+      if (saved) localStorage.setItem(getStorageKey('visible_columns'), JSON.stringify(next));
+      return next;
+    });
+  }, [columns]);
+
   // Update visible columns when columns prop changes (e.g., new data loaded)
   React.useEffect(() => {
     const savedColumns = localStorage.getItem(getStorageKey('visible_columns'));

@@ -1239,6 +1239,8 @@ export interface HeldSummary {
   categories: string[];
   /** Owner trust T9: how many one-off items the list leaves out. Present only when there are some. */
   oneOffs?: number;
+  /** Recurring items R1: how many are ticked, sent only while the company's switch is on. */
+  recurring?: { styles: number; items: number };
 }
 
 const readNames = (value: unknown): string[] => {
@@ -1258,6 +1260,9 @@ export const readHeldSummary = (value: unknown): HeldSummary => {
   const held: HeldSummary = { vendors: readNames(body.vendors), categories: readNames(body.categories) };
   const oneOffs = readOneOffCount(body.one_offs);
   if (oneOffs > 0) held.oneOffs = oneOffs;
+  if (isObject(body.recurring)) {
+    held.recurring = { styles: readOneOffCount(body.recurring.styles), items: readOneOffCount(body.recurring.items) };
+  }
   return held;
 };
 

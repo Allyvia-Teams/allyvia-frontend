@@ -138,6 +138,9 @@ import {
   validateSelection
 } from './reorder';
 import { heldNote as heldNoteFor } from 'views/settings/oneOffSettings';
+import { useQueryClient } from '@tanstack/react-query';
+import { inboxRecurringLine, joinNotes } from './recurring';
+import { RECURRING_QUERY_KEY, useRecurringSummary } from './useRecurringSummary';
 import { formatQuantity } from './stockFormat';
 import { isAdminOrAbove } from 'utils/role';
 
@@ -264,6 +267,19 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
     loadGate();
   }, [loadGate]);
 
+  // Recurring items R6 with the gate (Amendment F): the ask list and the review list show the same styles, and an
+  // answer in either takes the style off both. A tick saved anywhere refreshes the shared summary; when it does,
+  // the ask list is read again. The first summary is skipped: loadGate already ran on mount.
+  const queryClient = useQueryClient();
+  const recurringSummary = useRecurringSummary();
+  const recurringSeen = useRef<number | null>(null);
+  useEffect(() => {
+    const at = recurringSummary.dataUpdatedAt;
+    if (!at) return;
+    if (recurringSeen.current !== null && recurringSeen.current !== at) loadGate();
+    recurringSeen.current = at;
+  }, [recurringSummary.dataUpdatedAt, loadGate]);
+
   /** Send one answer now. The row stays off the list until the refetch has the server's word on it. */
   const commitAnswer = useCallback(
     async (answer: PendingAnswer) => {
@@ -279,6 +295,8 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
         setCreated([]);
         await Promise.all([load(), loadGate()]);
         setHeldRefresh((n) => n + 1);
+        // An answer can change the style's tick, so the review list and every flag read it again.
+        void queryClient.invalidateQueries({ queryKey: RECURRING_QUERY_KEY });
         onChanged?.();
       } catch (err) {
         enqueueSnackbar(answerFailedNotice(answer, parseApiError(err).summary), { variant: 'error' });
@@ -286,7 +304,7 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
         setPending((current) => withoutAnswer(current, answer.productId));
       }
     },
-    [closeSnackbar, enqueueSnackbar, load, loadGate, onChanged]
+    [closeSnackbar, enqueueSnackbar, load, loadGate, onChanged, queryClient]
   );
 
   // The timer calls the LATEST commitAnswer, so a store change inside the Undo window reloads the store on screen.
@@ -394,7 +412,10 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
   // now, so the sentence a buyer confirms is the one they were shown.
   const dialogPreview = useMemo(() => (dialog?.kind === 'create-po' ? previewPurchaseOrders(dialog.rows) : preview), [dialog, preview]);
   const filtered = statuses.length > 0 || locationFilter !== '' || supplierFilter !== '';
-  const heldNote = heldNoteFor(heldLine(inbox.held), inbox.held?.oneOffs);
+  const heldNote = joinNotes(
+    heldNoteFor(heldLine(inbox.held), inbox.held?.oneOffs),
+    inboxRecurringLine(inbox.held, recurringSummary.data ?? null)
+  );
   const emptyState = reorderEmptyState({
     filtered,
     summary: gateView.shown && !gateLoading ? gateSummary : null,

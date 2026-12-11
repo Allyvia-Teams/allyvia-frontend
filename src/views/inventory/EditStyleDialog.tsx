@@ -51,7 +51,8 @@ import {
 } from 'api/inventoryStock.api';
 import { listSuppliers, type Supplier } from 'api/inventoryPurchasing.api';
 import { photoErrorDetail } from 'utils/imageUrl';
-import { CORE_ITEM_LABEL, stockClassChip } from 'views/settings/oneOffSettings';
+import { stockClassChip } from 'views/settings/oneOffSettings';
+import { RECURRING_HELP, RECURRING_LABEL } from './recurring';
 
 interface EditStyleDialogProps {
   open: boolean;
@@ -218,7 +219,7 @@ export default function EditStyleDialog({ open, style, onClose, onSaved }: EditS
   const dirty = Object.keys(payload).length > 0;
   const canSave = !!form && !saving && dirty && Object.keys(errors).length === 0;
 
-  // "One-off" while the server says so and Core is not ticked in this session (owner trust T9).
+  // "One-off" while the server says so and Recurring is not ticked in this session (owner trust T9).
   const oneOffChip = stockClassChip(stockClass, !!form?.isCore);
   const vendorChoices = form ? styleVendorChoices(vendors, { id: form.vendorId, name: storedVendorName }) : [];
 
@@ -376,8 +377,11 @@ export default function EditStyleDialog({ open, style, onClose, onSaved }: EditS
                       onChange={(event) => setForm((prev) => (prev ? { ...prev, isCore: event.target.checked } : prev))}
                     />
                   }
-                  label={<Typography variant="body2">{CORE_ITEM_LABEL}</Typography>}
+                  label={<Typography variant="body2">{RECURRING_LABEL}</Typography>}
                 />
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', ml: 3.75 }}>
+                  {RECURRING_HELP}
+                </Typography>
               </Grid>
               <Grid size={{ xs: 12, sm: 6 }}>
                 <TextField

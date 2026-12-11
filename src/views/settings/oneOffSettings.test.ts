@@ -2,7 +2,6 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  CORE_ITEM_LABEL,
   ONE_OFF_BLURB,
   ONE_OFF_TITLE,
   heldNote,
@@ -11,6 +10,7 @@ import {
   oneOffLine,
   oneOffPayload,
   oneOffValue,
+  oneOffWording,
   readOneOffCount,
   stockClassChip,
   unitsWords
@@ -70,8 +70,7 @@ describe('wording', () => {
     expect(ONE_OFF_BLURB).toBe(
       'One-offs get no reorder suggestions and are not used to size future orders. We still remember how fast that kind of item sold.'
     );
-    expect(CORE_ITEM_LABEL).toBe('Core item: always learn from this, even in small quantities');
-    expect(`${ONE_OFF_TITLE} ${ONE_OFF_BLURB} ${CORE_ITEM_LABEL}`).not.toMatch(/—|_/);
+    expect(`${ONE_OFF_TITLE} ${ONE_OFF_BLURB}`).not.toMatch(/—|_/);
   });
 
   it('"unit or fewer" for one, "units or fewer" otherwise', () => {
@@ -172,5 +171,19 @@ describe('the Core tick on a style', () => {
     const core = styleDetailForm({ ...STYLE, stock_class: 'core' });
     expect(styleDetailPayload({ ...core, isCore: false }, core)).toEqual({ is_core: false });
     expect(styleDetailPayload({ ...core, care: 'Wipe clean' }, core)).toEqual({ care: 'Wipe clean' });
+  });
+});
+
+describe('oneOffWording (recurring items R6)', () => {
+  it("keeps today's words while the recurring switch is off or unknown", () => {
+    expect(oneOffWording(false)).toEqual({ title: ONE_OFF_TITLE, blurb: ONE_OFF_BLURB });
+    expect(oneOffWording(undefined)).toEqual({ title: ONE_OFF_TITLE, blurb: ONE_OFF_BLURB });
+  });
+
+  it('while it is on, the rule is only about sizing future orders', () => {
+    expect(oneOffWording(true)).toEqual({
+      title: 'Do not size future orders from new items that arrive in small quantities',
+      blurb: 'We still remember how fast that kind of item sold.'
+    });
   });
 });

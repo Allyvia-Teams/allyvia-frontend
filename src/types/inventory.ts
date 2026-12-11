@@ -37,6 +37,10 @@ export interface InventoryItem {
   /** null when the style was deleted: InventoryItem.product is SET_NULL and
    * the row is still a real garment the table must render. */
   product?: ProductSummary | null;
+  /** Recurring items R1, only while the company's switch is on: the tick (the style's, when the item has one). */
+  is_recurring?: boolean;
+  /** Recurring items R2, only while the switch is on: the item's flag at all stores, null when it is stocked nowhere. */
+  stock_state?: 'ok' | 'low' | 'out' | 'sold_through' | null;
 }
 
 /** The style a variant belongs to, as much of it as a variant row needs.
@@ -57,6 +61,8 @@ export interface InventorySummary {
   low_stock: number;
   out_of_stock: number;
   inventory_value: number | string;
+  /** Recurring items R2, only while the switch is on: one-time items at or below 0. */
+  sold_through_count?: number;
 }
 
 // Trends payloads can differ based on view (line series vs categorical donut)

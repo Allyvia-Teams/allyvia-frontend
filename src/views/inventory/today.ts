@@ -22,6 +22,7 @@ import { formatCurrency } from 'utils/financeCalculations';
 import { DEFAULT_CURRENCY } from 'utils/inventoryKpis';
 
 import { readBuyPlanRecommendation } from './plan/dashboard';
+import { flagBasis } from './recurring';
 import {
   createPoPayload,
   describeCreatedOrders,
@@ -255,23 +256,26 @@ export const healthTiles = (
   overview: InventorySummary | null,
   onOrder: OnOrderResponse | null,
   orders: ReadonlyArray<OpenOrder> | null,
-  today: Date
+  today: Date,
+  /** The company's recurring switch (R6): the counts are the server's either way, only the words change. */
+  recurringOnly = false
 ): HealthTile[] => {
   const openCount = orders ? orders.filter(isOpen).length : null;
+  const basis = flagBasis(recurringOnly, 'today');
   const arriving = orders ? arrivingThisWeek(orders, today) : null;
   return [
     {
       key: 'low',
       label: 'Low stock',
       value: overview ? String(overview.low_stock_count) : null,
-      basis: 'at or below reorder point',
+      basis: basis.low,
       tone: overview && overview.low_stock_count > 0 ? 'warning' : 'default'
     },
     {
       key: 'out',
       label: 'Out of stock',
       value: overview ? String(overview.out_of_stock_count) : null,
-      basis: 'nothing on hand',
+      basis: basis.out,
       tone: overview && overview.out_of_stock_count > 0 ? 'error' : 'default'
     },
     {

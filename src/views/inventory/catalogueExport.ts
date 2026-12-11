@@ -17,7 +17,7 @@
 // rendered to dollars at the display boundary. The classic trap this avoids:
 // 3 × $0.10 must be "$0.30", not 0.30000000000000004.
 
-import { stockSeverity } from './stockFormat';
+import { variantSeverity } from './recurring';
 
 // ---------------------------------------------------------------------------
 // Structural types (compatible with Product / ProductVariant from the API)
@@ -36,6 +36,8 @@ export interface CatalogueVariantLike {
   quantity_on_hand: number;
   reorder_point: number | null;
   is_active: boolean;
+  /** Recurring items R2, only while the company's switch is on. */
+  stock_state?: string | null;
 }
 
 export interface CatalogueStyleLike {
@@ -232,10 +234,12 @@ export const buildCataloguePdfData = (styles: CatalogueStyleLike[]): CataloguePd
     const valueCents = unitCents * qty;
     totalValueCents += valueCents;
 
-    const severity = stockSeverity(qty, variant.reorder_point);
+    // The server's flag when it sent one (recurring items R6): a sold-through one-time item is neither counted nor
+    // listed as an alert.
+    const severity = variantSeverity({ quantity_on_hand: qty, reorder_point: variant.reorder_point, stock_state: variant.stock_state });
     if (severity === 'out') outOfStock += 1;
     if (severity === 'low') lowStock += 1;
-    if (severity !== 'ok') {
+    if (severity === 'out' || severity === 'low') {
       alerts.push({
         name: variant.name,
         sku: variant.sku ?? '',

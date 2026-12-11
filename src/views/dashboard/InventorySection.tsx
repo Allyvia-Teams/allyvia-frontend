@@ -10,6 +10,8 @@ import { fetchInventoryItemsTreeMap, fetchInventoryOverview } from 'store/slices
 import { Panel, PanelMessage, StatsStrip, type StatCell } from 'ui-component/frame';
 import type { IsoWindow } from './dashboardRange';
 import { stillImportingTag, useStillImportingTiles } from './StillImportingTag';
+import { flagBasis } from 'views/inventory/recurring';
+import { useRecurringEnabled } from 'views/inventory/useRecurringSummary';
 import { DEFAULT_CURRENCY, inventoryMarginCaveat, inventoryMarginDisplay, inventoryTotalValue } from 'utils/inventoryKpis';
 
 const formatCurrency = (value: number, currency: string) =>
@@ -51,20 +53,22 @@ export const InventorySection = ({ window }: { window: IsoWindow }) => {
   const marginCaveat = inventoryMarginCaveat(analyticsInventorySummary, inventoryCurrency);
 
   const importing = useStillImportingTiles();
+  // The recurring switch (R6): the counts are the server's either way; only the words under them change.
+  const flagWords = flagBasis(useRecurringEnabled(), 'dashboard');
 
   const stats: StatCell[] = [
     {
       label: 'Low stock',
       tag: stillImportingTag(importing, 'low_stock'),
       value: (analyticsInventorySummary?.low_stock_count ?? 0).toLocaleString(),
-      basis: 'items at or below reorder point',
+      basis: flagWords.low,
       tone: (analyticsInventorySummary?.low_stock_count ?? 0) > 0 ? 'warning' : 'default'
     },
     {
       label: 'Out of stock',
       tag: stillImportingTag(importing, 'out_of_stock'),
       value: (analyticsInventorySummary?.out_of_stock_count ?? 0).toLocaleString(),
-      basis: 'items at zero',
+      basis: flagWords.out,
       tone: (analyticsInventorySummary?.out_of_stock_count ?? 0) > 0 ? 'error' : 'default'
     },
     {

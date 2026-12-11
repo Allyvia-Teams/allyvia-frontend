@@ -55,6 +55,8 @@ import FigureRows from './sections/FigureRows';
 import MoneyChart, { type ChartSeries } from './sections/MoneyChart';
 import RankedList from './sections/RankedList';
 import ViewSelect from './sections/ViewSelect';
+import { flagBasis } from 'views/inventory/recurring';
+import { useRecurringEnabled } from 'views/inventory/useRecurringSummary';
 
 // assets
 import { IconDownload, IconTimeline } from '@tabler/icons-react';
@@ -130,6 +132,8 @@ export default function AnalyticsPage() {
   const split = usePaymentSplit(start, end, seeMoney && soldView === 'tender');
   const inventory = useInventoryOverview(seeStock);
   const lowStock = useLowStock(start, end, seeStock && stockView === 'low');
+  // The recurring switch (R6) changes only the words; the counts and the list are the server's.
+  const stockWords = flagBasis(useRecurringEnabled(), 'analytics');
   const employees = useEmployeeOverview(start, end, seeTeam);
   const crm = useCrmOverview(start, end, seeCustomers);
 
@@ -387,7 +391,7 @@ export default function AnalyticsPage() {
                   loading={inventory.isLoading || lowStock.isLoading}
                   error={inventory.isError || lowStock.isError}
                   value={(toNumber(inv?.low_stock_count) ?? 0).toLocaleString('en-US')}
-                  basis="Items at or below their reorder point"
+                  basis={stockWords.low}
                   rows={[
                     {
                       label: 'Out of stock',
