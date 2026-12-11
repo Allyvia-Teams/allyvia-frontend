@@ -114,6 +114,9 @@ describe('buildInventoryStatsView with server stock states (recurring items R6)'
     const items = [makeItem({ quantity_on_hand: 0, stock_state: 'sold_through' }), makeItem({ quantity_on_hand: 0, stock_state: 'out' })];
     const partial = { ...summary, out_of_stock: undefined } as unknown as InventorySummary;
     expect(tile(buildInventoryStatsView({ ...ok, summary: partial, items }), 'Out of Stock').value).toBe('—');
+    // A present null ("stocked nowhere") is the server's answer as much as a state is.
+    const unstocked = [makeItem({ quantity_on_hand: 0, stock_state: null })];
+    expect(tile(buildInventoryStatsView({ ...ok, summary: partial, items: unstocked }), 'Out of Stock').value).toBe('—');
     // Without states the fallback still counts the page, as before.
     const plain = [makeItem({ quantity_on_hand: 0 }), makeItem({ quantity_on_hand: 0 })];
     expect(tile(buildInventoryStatsView({ ...ok, summary: partial, items: plain }), 'Out of Stock').value).toBe(2);

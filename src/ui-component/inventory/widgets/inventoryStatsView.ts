@@ -80,7 +80,7 @@ export function buildInventoryStatsView(input: {
 
   // Recurring items R6: when the server sends states it also owns the count. A page of items cannot count the shop,
   // and its zero-on-hand rows include sold-through one-time items, so a missing field reads as unknown then.
-  const serverStates = items.some((i) => typeof i.stock_state === 'string');
+  const serverStates = items.some((i) => i.stock_state !== undefined);
   const outOfStock = summary?.out_of_stock ?? (serverStates ? UNKNOWN : items.filter((i) => isStocked(i) && qoh(i) === 0).length);
 
   // `!= null`, not truthiness: a real valuation of 0 must render as $0.00

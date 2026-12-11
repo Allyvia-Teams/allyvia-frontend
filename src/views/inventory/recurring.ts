@@ -291,13 +291,17 @@ export const stockStateChip = (state: string | null | undefined): { label: strin
   return null;
 };
 
-/** A variant or item: the server's state when it sent one, else the reorder-point rule. */
+/**
+ * A variant or item: the server's state when it sent the key, else the reorder-point rule. A present `null` is the
+ * server's answer too: the item is stocked at no store, so it carries no flag (it is never recomputed as "out").
+ */
 export const variantSeverity = (variant: {
   quantity_on_hand: number;
   reorder_point?: number | null;
   stock_state?: string | null;
 }): StockSeverity => {
   if (isState(variant.stock_state)) return variant.stock_state;
+  if (variant.stock_state === null) return 'ok';
   return stockSeverity(variant.quantity_on_hand, variant.reorder_point);
 };
 
@@ -335,8 +339,9 @@ export const quantityTone = (row: { quantity_on_hand: number; reorder_point?: nu
 export const recurringCell = (row: { is_recurring?: boolean | null }): string | null =>
   typeof row.is_recurring === 'boolean' ? (row.is_recurring ? 'Recurring' : 'One-time') : null;
 
-/** True when any row carries a server state: the client must not then count flags itself. */
-export const hasServerStates = (rows: ReadonlyArray<{ stock_state?: unknown }>): boolean => rows.some((row) => isState(row.stock_state));
+/** True when any row carries the server's state key (null included): the client must not then count flags itself. */
+export const hasServerStates = (rows: ReadonlyArray<{ stock_state?: unknown }>): boolean =>
+  rows.some((row) => row.stock_state === null || isState(row.stock_state));
 
 /** The alert lists, by the server's state when it sent one. */
 export const alertBuckets = <T extends { stock_state?: string | null }>(rows: ReadonlyArray<T>) => ({

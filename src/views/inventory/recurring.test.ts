@@ -271,7 +271,13 @@ describe('severities', () => {
     expect(variantSeverity({ quantity_on_hand: 0, reorder_point: 2, stock_state: 'sold_through' })).toBe('sold_through');
     expect(variantSeverity({ quantity_on_hand: 9, reorder_point: 2, stock_state: 'low' })).toBe('low');
     expect(variantSeverity({ quantity_on_hand: 0, reorder_point: 2 })).toBe('out');
-    expect(variantSeverity({ quantity_on_hand: 2, reorder_point: 2, stock_state: null })).toBe('low');
+    expect(variantSeverity({ quantity_on_hand: 2, reorder_point: 2 })).toBe('low');
+  });
+
+  it('a present null is the server saying "no flag" (stocked nowhere), never recomputed as out', () => {
+    expect(variantSeverity({ quantity_on_hand: 0, reorder_point: 2, stock_state: null })).toBe('ok');
+    expect(quantityTone({ quantity_on_hand: 0, stock_state: null })).toBe('text.primary');
+    expect(hasServerStates([{ stock_state: null }])).toBe(true);
   });
 
   it("one store's chip mirrors the server rule at the point, at 0 and below 0", () => {
@@ -300,7 +306,7 @@ describe('severities', () => {
   it('the alert lists follow the server states', () => {
     const rows = [{ stock_state: 'low' }, { stock_state: 'out' }, { stock_state: 'sold_through' }, { stock_state: 'ok' }];
     expect(hasServerStates(rows)).toBe(true);
-    expect(hasServerStates([{}, { stock_state: null }])).toBe(false);
+    expect(hasServerStates([{}, {}])).toBe(false);
     expect(alertBuckets(rows)).toEqual({ low: [{ stock_state: 'low' }], out: [{ stock_state: 'out' }] });
   });
 });

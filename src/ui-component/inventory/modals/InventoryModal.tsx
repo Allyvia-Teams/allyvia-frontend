@@ -664,7 +664,8 @@ const InventoryModal: React.FC<InventoryModalProps> = ({ open, onClose, mode, it
   // Check stock status (only for edit mode and Inventory items)
   // The server's flag when it sent one (recurring items R2): a one-time item at 0 is sold through, not out.
   const serverState = item?.stock_state;
-  const hasServerState = typeof serverState === 'string';
+  // A present null is an answer too: stocked at no store, so no flag.
+  const hasServerState = serverState !== undefined;
   const isLowStock = hasServerState
     ? mode === 'edit' && isInventory && serverState === 'low'
     : mode === 'edit' && isInventory && formData.quantity_on_hand <= (formData.reorder_point ?? 0) && formData.quantity_on_hand > 0;
