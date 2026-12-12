@@ -47,7 +47,8 @@ import {
   Tooltip,
   Typography
 } from '@mui/material';
-import { IconCloudUpload, IconPlus, IconRefresh, IconTrash, IconUpload } from '@tabler/icons-react';
+import { IconCloudUpload, IconPlus, IconRefresh, IconRepeat, IconTrash, IconUpload } from '@tabler/icons-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useDropzone } from 'react-dropzone';
 
 import MainCard from 'ui-component/cards/MainCard';
@@ -55,6 +56,10 @@ import MainCard from 'ui-component/cards/MainCard';
 import IncomingOrders from './IncomingOrders';
 import RuleProposalsReview from './RuleProposalsReview';
 import VendorImportDialog from './VendorImportDialog';
+import { VENDOR_ACTION, recurringError, recurringPayload, vendorConfirm, vendorDone, vendorNone, vendorStyleCount } from './recurring';
+import { RECURRING_QUERY_KEY } from './useRecurringSummary';
+import { setRecurring } from 'api/inventoryRecurring.api';
+import { listProducts } from 'api/inventoryStock.api';
 
 import { Supplier, createSupplier, deactivateSupplier, listSuppliers, updateSupplier } from 'api/inventoryPurchasing.api';
 
@@ -198,6 +203,43 @@ export default function Suppliers() {
       setFormOpen(false);
     } catch (err) {
       setError(describePurchasingError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // "Mark every style from this vendor as recurring" (R6): count first, confirm with the count, then one POST.
+  const queryClient = useQueryClient();
+  const [recurringTarget, setRecurringTarget] = useState<{ supplier: Supplier; question: string } | null>(null);
+
+  const askRecurring = async (supplier: Supplier) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const count = vendorStyleCount(await listProducts(), supplier.id);
+      const question = vendorConfirm(supplier.name, count);
+      if (question) setRecurringTarget({ supplier, question });
+      else setNotice(vendorNone(supplier.name));
+    } catch (err) {
+      setError(recurringError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmRecurring = async () => {
+    const target = recurringTarget;
+    const payload = target ? recurringPayload({ supplierId: target.supplier.id }, true) : null;
+    if (!target || !payload) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const body = await setRecurring(payload);
+      setNotice(vendorDone(target.supplier.name, body));
+      setRecurringTarget(null);
+      await queryClient.invalidateQueries({ queryKey: RECURRING_QUERY_KEY });
+    } catch (err) {
+      setError(recurringError(err));
     } finally {
       setBusy(false);
     }
@@ -408,6 +450,11 @@ export default function Suppliers() {
                             />
                           </IconButton>
                         </Tooltip>
+                        <Tooltip title={VENDOR_ACTION}>
+                          <IconButton size="small" aria-label={VENDOR_ACTION} onClick={() => void askRecurring(supplier)} disabled={busy}>
+                            <IconRepeat size={16} />
+                          </IconButton>
+                        </Tooltip>
                         {supplier.is_active && (
                           <Tooltip title="Deactivate. History is kept, and this is refused while any order is open.">
                             <IconButton size="small" color="error" onClick={() => deactivate(supplier)} disabled={busy}>
@@ -437,6 +484,21 @@ export default function Suppliers() {
         }}
         onImported={onImported}
       />
+
+      <Dialog open={!!recurringTarget} onClose={() => setRecurringTarget(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>{VENDOR_ACTION}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2">{recurringTarget?.question}</Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRecurringTarget(null)} disabled={busy}>
+            Cancel
+          </Button>
+          <Button variant="contained" onClick={() => void confirmRecurring()} disabled={busy}>
+            Mark recurring
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Dialog open={formOpen} onClose={() => setFormOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{editing ? `Edit ${editing.name}` : 'Add vendor'}</DialogTitle>

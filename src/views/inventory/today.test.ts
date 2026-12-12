@@ -336,3 +336,14 @@ describe('todayRefreshedAt', () => {
     expect(todayRefreshedAt([rows.transfer], now)).toBeNull();
   });
 });
+
+describe('healthTiles with the recurring switch (R6)', () => {
+  it("names recurring items under Low and Out while on, and keeps today's words off", () => {
+    const [lowOff, outOff] = healthTiles(overview, null, null, today);
+    expect(lowOff.basis).toBe('at or below reorder point');
+    expect(outOff.basis).toBe('nothing on hand');
+    const [lowOn, outOn] = healthTiles(overview, null, null, today, true);
+    expect(lowOn).toMatchObject({ value: '6', basis: 'recurring items at or below their low-stock number' });
+    expect(outOn).toMatchObject({ value: '2', basis: 'recurring items with nothing on hand' });
+  });
+});

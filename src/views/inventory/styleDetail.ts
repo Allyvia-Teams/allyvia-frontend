@@ -165,7 +165,11 @@ export interface StyleDetailForm {
   grid: MeasurementGrid;
   /** The vendor this style comes from; '' is "No vendor". */
   vendorId: string;
-  /** The owner's "Core item" tick (owner trust T9): a core style is never treated as a one-off. */
+  /**
+   * The owner's "Recurring" tick (recurring items R1, formerly T9's "Core item"; the wire key stays `is_core`). Read
+   * from `is_recurring` while the company's switch is on, else from `stock_class`, which says "core" for a ticked
+   * style either way.
+   */
   isCore: boolean;
 }
 
@@ -176,7 +180,7 @@ export const styleDetailForm = (product: Product): StyleDetailForm => ({
   fitNotesText: fitNotesText(product.fit_notes),
   grid: gridFromMeasurements(product.measurements, product.sizes || []),
   vendorId: product.primary_supplier_id ?? '',
-  isCore: product.stock_class === 'core'
+  isCore: typeof product.is_recurring === 'boolean' ? product.is_recurring : product.stock_class === 'core'
 });
 
 export type StyleDetailErrors = Partial<Record<'origin', string>>;
@@ -197,7 +201,7 @@ export interface StyleDetailPayload {
   measurements: Record<string, Record<string, string>> | null;
   /** The vendor's id, or null for "No vendor" (owner trust T5; the API field keeps its code name). */
   primary_supplier: string | null;
-  /** The "Core item" tick (owner trust T9). */
+  /** The "Recurring" tick (R1; the wire key keeps T9's name). */
   is_core: boolean;
 }
 
@@ -255,7 +259,7 @@ export const styleDetailPayload = (form: StyleDetailForm, loaded: StyleDetailFor
   // another owner set while this dialog was open.
   if ((form.vendorId ?? '') !== (loaded.vendorId ?? '')) payload.primary_supplier = form.vendorId || null;
 
-  // The Core tick, sent only when this session changed it (the same rule).
+  // The Recurring tick, sent only when this session changed it (the same rule).
   if (!!form.isCore !== !!loaded.isCore) payload.is_core = !!form.isCore;
 
   return payload;

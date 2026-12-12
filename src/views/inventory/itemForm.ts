@@ -225,6 +225,8 @@ export interface ItemFormFields {
   unit_price?: number;
   cost_price?: number;
   opening_qty?: number;
+  /** The "Recurring" tick (R6). Goes on a new style only; an existing style keeps its own. */
+  recurring?: boolean;
 }
 
 /** The body `POST /inventory/products/` expects (`ProductCreateSerializer`).
@@ -243,6 +245,8 @@ export interface CreateStylePayload {
   fit_notes?: string;
   attributes: GarmentAttributes;
   variants: CreateVariantPayload[];
+  /** The "Recurring" tick (R6; the wire key keeps T9's name). Present only when ticked. */
+  is_core?: boolean;
 }
 
 /**
@@ -308,7 +312,8 @@ export const planItemSubmission = (form: ItemFormFields, garment: GarmentFormSta
       origin: (garment.origin || '').trim(),
       fit_notes: (garment.fitNotes || '').trim(),
       attributes: sanitizeAttributes(garment.attributes),
-      variants: [variant]
+      variants: [variant],
+      ...(form.recurring ? { is_core: true } : {})
     }
   };
 };

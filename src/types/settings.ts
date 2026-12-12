@@ -91,6 +91,11 @@ export interface CompanyBusinessInfo {
    * it, and the Store rules row then stays hidden.
    */
   one_off_max_units?: number;
+  /**
+   * Recurring items R1: only ticked items get low and out of stock flags and reorder suggestions. Optional: a backend
+   * without R1 does not send it, and the Store rules switch then stays hidden.
+   */
+  reorder_recurring_only?: boolean;
 }
 
 export type UpdateCompanyPayload = Partial<
@@ -135,6 +140,11 @@ export interface UpdateEventPromosPayload {
 /** The one-off row's PUT (Settings > Store rules): the one key it owns, 0 for off. */
 export interface UpdateOneOffPayload {
   one_off_max_units: number;
+}
+
+/** The recurring switch's PUT (Settings > Store rules): the one key it owns. */
+export interface UpdateRecurringOnlyPayload {
+  reorder_recurring_only: boolean;
 }
 
 // Team / Roles

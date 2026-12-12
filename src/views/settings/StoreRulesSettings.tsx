@@ -44,6 +44,7 @@ import {
   type StoreRuleForm
 } from './storeRulesView';
 import OneOffRule from './OneOffRule';
+import RecurringOnlyRule from './RecurringOnlyRule';
 
 const RULES_KEY = ['store-rules'];
 
@@ -51,7 +52,7 @@ const RULES_KEY = ['store-rules'];
  * Settings > Store rules (owner trust T6). The owner's rules in her words: the ones in force, who wrote each and
  * when, Retire with a confirm, and a form to add one. Rules are never deleted; retired ones show behind a toggle.
  * Every sentence comes from `storeRulesView.ts`. Above her own rules sits one built-in rule, the one-off switch
- * (owner trust T9, `OneOffRule`).
+ * (owner trust T9, `OneOffRule`), and above that the recurring switch (R6, `RecurringOnlyRule`).
  */
 const StoreRulesSettings: React.FC<{ companyId?: string }> = ({ companyId = '' }) => {
   const { enqueueSnackbar } = useSnackbar();
@@ -120,6 +121,7 @@ const StoreRulesSettings: React.FC<{ companyId?: string }> = ({ companyId = '' }
             {STORE_RULES_BLURB}
           </Typography>
 
+          {companyId && <RecurringOnlyRule companyId={companyId} />}
           {companyId && <OneOffRule companyId={companyId} />}
 
           <FormControlLabel

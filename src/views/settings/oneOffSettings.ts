@@ -8,7 +8,15 @@ export const ONE_OFF_DEFAULT_UNITS = 3;
 export const ONE_OFF_TITLE = 'Treat new items that arrive in small quantities as one-offs';
 export const ONE_OFF_BLURB =
   'One-offs get no reorder suggestions and are not used to size future orders. We still remember how fast that kind of item sold.';
-export const CORE_ITEM_LABEL = 'Core item: always learn from this, even in small quantities';
+/** While the recurring switch is on (R6), one-offs already get no suggestions, so the rule is only about learning. */
+export const ONE_OFF_TITLE_RECURRING = 'Do not size future orders from new items that arrive in small quantities';
+export const ONE_OFF_BLURB_RECURRING = 'We still remember how fast that kind of item sold.';
+
+/** The row's title and blurb, following the recurring switch. */
+export const oneOffWording = (recurringOnly: unknown): { title: string; blurb: string } =>
+  recurringOnly === true
+    ? { title: ONE_OFF_TITLE_RECURRING, blurb: ONE_OFF_BLURB_RECURRING }
+    : { title: ONE_OFF_TITLE, blurb: ONE_OFF_BLURB };
 
 export interface OneOffForm {
   on: boolean;
@@ -79,6 +87,6 @@ export const heldNote = (rulesLine: string | null, oneOffs: number | null | unde
   return parts.length ? parts.join(' ') : null;
 };
 
-/** The chip on a style's detail: "One-off" for a one-off style, nothing for a core or ordinary one. */
+/** The chip on a style's detail: "One-off" for a one-off style, nothing for a recurring (ticked) or ordinary one. */
 export const stockClassChip = (stockClass: unknown, markedCore = false): string | null =>
   stockClass === 'one_off' && !markedCore ? 'One-off' : null;

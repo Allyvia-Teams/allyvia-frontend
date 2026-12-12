@@ -6,13 +6,12 @@ import { Alert, Box, Button, FormControlLabel, Stack, Switch, TextField, Typogra
 
 import { getCompanyBusinessInfo, updateOneOffSettings } from 'api/settings';
 import {
-  ONE_OFF_BLURB,
   ONE_OFF_MAX_UNITS,
   ONE_OFF_MIN_UNITS,
-  ONE_OFF_TITLE,
   oneOffError,
   oneOffForm,
   oneOffPayload,
+  oneOffWording,
   unitsWords,
   type OneOffForm
 } from './oneOffSettings';
@@ -44,6 +43,9 @@ const OneOffRule: React.FC<{ companyId: string }> = ({ companyId }) => {
 
   if (loadError || !data || typeof stored !== 'number') return null;
 
+  // Shares the company read with the recurring switch above it (one SWR key), so the wording follows that switch
+  // the moment it saves (recurring items R6).
+  const wording = oneOffWording(data.reorder_recurring_only);
   const error = oneOffError(form);
   const payload = oneOffPayload(form, stored);
 
@@ -73,12 +75,12 @@ const OneOffRule: React.FC<{ companyId: string }> = ({ companyId }) => {
               size="small"
               checked={form.on}
               onChange={(e) => setForm({ ...form, on: e.target.checked })}
-              slotProps={{ input: { 'aria-label': ONE_OFF_TITLE } }}
+              slotProps={{ input: { 'aria-label': wording.title } }}
             />
           }
           label={
             <Typography variant="body2" fontWeight={600}>
-              {ONE_OFF_TITLE}
+              {wording.title}
             </Typography>
           }
         />
@@ -102,7 +104,7 @@ const OneOffRule: React.FC<{ companyId: string }> = ({ companyId }) => {
         </Stack>
       </Stack>
       <Typography variant="caption" color={error ? 'error' : 'textSecondary'} sx={{ display: 'block', mt: 0.75 }}>
-        {error ?? ONE_OFF_BLURB}
+        {error ?? wording.blurb}
       </Typography>
       {saveError && (
         <Alert severity="error" sx={{ mt: 1 }}>

@@ -389,3 +389,18 @@ describe('derivedVariantName', () => {
     expect(derivedVariantName('Camp Shirt', 'Ivory', '')).toBe('Camp Shirt Ivory');
   });
 });
+
+describe('the Recurring tick on a new item (R6)', () => {
+  it('goes on a new style only when ticked', () => {
+    const ticked = planItemSubmission({ ...baseForm, recurring: true }, { ...baseGarment, size: 'M' });
+    expect(ticked.door === 'create_style' && ticked.payload.is_core).toBe(true);
+    const plain = planItemSubmission(baseForm, { ...baseGarment, size: 'M' });
+    expect(plain.door === 'create_style' && 'is_core' in plain.payload).toBe(false);
+  });
+
+  it('never rides on an existing style: that style keeps its own tick', () => {
+    const plan = planItemSubmission({ ...baseForm, recurring: true }, { ...baseGarment, styleId: 'style-7', size: 'M' });
+    expect(plan.door).toBe('add_variant');
+    expect('is_core' in plan.payload).toBe(false);
+  });
+});

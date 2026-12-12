@@ -51,6 +51,9 @@ export interface LegacyInventoryItem {
     brand: string;
     season: string;
   } | null;
+  /** Recurring items R1/R2, only while the company's switch is on. */
+  is_recurring?: boolean;
+  stock_state?: 'ok' | 'low' | 'out' | 'sold_through' | null;
 }
 
 export interface PaginationInfo {

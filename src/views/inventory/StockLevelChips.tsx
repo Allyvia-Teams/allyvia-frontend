@@ -11,9 +11,10 @@ import { IconAlertTriangle, IconTruck, IconShoppingCart } from '@tabler/icons-re
 
 import { ItemStockResponse } from 'api/inventoryStock.api';
 
-import { formatQuantity, hasLevelDrift, sortLevels, stockSeverity } from './stockFormat';
+import { formatQuantity, hasLevelDrift, sortLevels, type StockSeverity } from './stockFormat';
+import { levelSeverity } from './recurring';
 
-const severityColor = (severity: ReturnType<typeof stockSeverity>) => {
+const severityColor = (severity: StockSeverity) => {
   if (severity === 'out') return 'error' as const;
   if (severity === 'low') return 'warning' as const;
   return 'default' as const;
@@ -24,9 +25,11 @@ export interface StockLevelChipsProps {
   reorderPoint?: number | null;
   /** Hide the in-transit/on-order pair where the surrounding view shows them. */
   showPipeline?: boolean;
+  /** The tick (R6), when the server sent it: a one-time item at 0 in a store is sold through there, not out. */
+  isRecurring?: boolean;
 }
 
-export default function StockLevelChips({ stock, reorderPoint, showPipeline = true }: StockLevelChipsProps) {
+export default function StockLevelChips({ stock, reorderPoint, showPipeline = true, isRecurring }: StockLevelChipsProps) {
   const levels = sortLevels(stock.levels);
 
   return (
@@ -38,13 +41,13 @@ export default function StockLevelChips({ stock, reorderPoint, showPipeline = tr
       )}
 
       {levels.map((level) => {
-        const severity = stockSeverity(level.quantity_on_hand, reorderPoint);
+        const severity = levelSeverity(level.quantity_on_hand, reorderPoint, isRecurring);
         return (
           <Tooltip key={level.location_id} title={level.is_default ? `${level.location_name} (default location)` : level.location_name}>
             <Chip
               size="small"
               color={severityColor(severity)}
-              variant={severity === 'ok' ? 'outlined' : 'filled'}
+              variant={severity === 'ok' || severity === 'sold_through' ? 'outlined' : 'filled'}
               label={`${level.location_name}: ${formatQuantity(level.quantity_on_hand)}`}
             />
           </Tooltip>

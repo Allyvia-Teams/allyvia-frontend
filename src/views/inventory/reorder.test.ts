@@ -930,3 +930,15 @@ describe('readStatusParams', () => {
     expect(readStatusParams(new URLSearchParams(''))).toEqual([]);
   });
 });
+
+describe('held_summary.recurring (recurring items R1/R6)', () => {
+  it('reads the ticked counts while the switch is on, and nothing otherwise', () => {
+    const on = normalizeReorderResponse({ items: [], held_summary: { vendors: [], categories: [], recurring: { styles: 2, items: 1 } } });
+    expect(on.held?.recurring).toEqual({ styles: 2, items: 1 });
+    const off = normalizeReorderResponse({ items: [], held_summary: { vendors: [], categories: [], one_offs: 3 } });
+    expect(off.held?.recurring).toBeUndefined();
+    expect(off.held?.oneOffs).toBe(3);
+    const junk = normalizeReorderResponse({ items: [], held_summary: { recurring: 'yes' } });
+    expect(junk.held?.recurring).toBeUndefined();
+  });
+});

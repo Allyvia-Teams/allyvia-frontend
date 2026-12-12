@@ -347,3 +347,21 @@ describe('styleVendorChoices', () => {
     expect(styleVendorChoices(rows, { id: 'a', name: 'Atlas Mills' })).toHaveLength(2);
   });
 });
+
+describe('the Recurring tick (R6)', () => {
+  it('reads is_recurring while the switch is on, stock_class otherwise', () => {
+    expect(styleDetailForm(product({ is_recurring: true, stock_class: '' })).isCore).toBe(true);
+    expect(styleDetailForm(product({ is_recurring: false, stock_class: 'core' })).isCore).toBe(false);
+    expect(styleDetailForm(product({ stock_class: 'core' })).isCore).toBe(true);
+    expect(styleDetailForm(product({ stock_class: 'one_off' })).isCore).toBe(false);
+  });
+
+  it('sends is_core only when this session changed it', () => {
+    const ticked = styleDetailForm(product({ is_recurring: true }));
+    expect(styleDetailPayload(ticked, ticked)).toEqual({});
+    expect(styleDetailPayload({ ...ticked, care: 'Hand wash' }, ticked)).toEqual({ care: 'Hand wash' });
+    expect(styleDetailPayload({ ...ticked, isCore: false }, ticked)).toEqual({ is_core: false });
+    const plain = styleDetailForm(product({}));
+    expect(styleDetailPayload({ ...plain, isCore: true }, plain)).toEqual({ is_core: true });
+  });
+});

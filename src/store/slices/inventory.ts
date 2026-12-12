@@ -193,7 +193,10 @@ export function toItem(legacyItem: LegacyInventoryItem): Item {
     bin_location: legacyItem.bin_location,
     size: (legacyItem as any).size || '',
     color: (legacyItem as any).color || '',
-    product: (legacyItem as any).product ?? null
+    product: (legacyItem as any).product ?? null,
+    // Recurring items R1/R2: carried only when the server sent them (the switch is on), so an off row is unchanged.
+    ...(typeof legacyItem.is_recurring === 'boolean' ? { is_recurring: legacyItem.is_recurring } : {}),
+    ...(legacyItem.stock_state !== undefined ? { stock_state: legacyItem.stock_state } : {})
   };
 }
 

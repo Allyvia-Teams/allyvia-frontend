@@ -520,7 +520,7 @@ export default function StyleCatalog() {
             {stock && (
               <>
                 <Typography variant="body2">{describeAvailability(stock)}</Typography>
-                <StockLevelChips stock={stock} reorderPoint={selected.reorder_point} />
+                <StockLevelChips stock={stock} reorderPoint={selected.reorder_point} isRecurring={selected.is_recurring} />
               </>
             )}
             {!stock && !stockLoading && <Alert severity="warning">Could not load stock for this variant.</Alert>}

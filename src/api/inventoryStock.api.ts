@@ -104,6 +104,9 @@ export interface ProductVariant {
   quantity_on_hand: number;
   reorder_point: number | null;
   is_active: boolean;
+  /** Recurring items R1/R2, only while the company's switch is on: the style's tick and this variant's flag. */
+  is_recurring?: boolean;
+  stock_state?: 'ok' | 'low' | 'out' | 'sold_through' | null;
 }
 
 /** The seven governed garment-descriptor keys (backend inventory/attributes.py).
@@ -150,6 +153,8 @@ export interface Product {
    * "one_off" when it arrived new in a very small quantity, "" otherwise.
    */
   stock_class?: 'core' | 'one_off' | '';
+  /** Recurring items R1, only while the company's switch is on: the style's tick. */
+  is_recurring?: boolean;
 }
 
 /** One variant to add to an existing style. Exactly one of `size` (free text)
