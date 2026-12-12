@@ -78,6 +78,14 @@ import {
   rulesErrors,
   rulesSummary,
   toPayload as rulesToPayload,
+  LEAD_RANGE_CAPTION,
+  LEAD_RANGE_COLUMN,
+  LEAD_RANGE_HELP,
+  LEAD_RANGE_LABEL,
+  leadRangeDraftFrom,
+  leadRangeError,
+  leadRangePayload,
+  leadRangeWords,
   type ReorderPolicy,
   type VendorRulesDraft
 } from './vendorRules';
@@ -88,7 +96,9 @@ interface SupplierDraft extends VendorRulesDraft {
   contact_name: string;
   email: string;
   phone: string;
-  default_lead_time_days: string;
+  /** The delivery range (recurring items R7): both ends or neither. */
+  lead_time_min_days: string;
+  lead_time_max_days: string;
   payment_terms: string;
   notes: string;
 }
@@ -98,7 +108,8 @@ const emptyDraft = (): SupplierDraft => ({
   contact_name: '',
   email: '',
   phone: '',
-  default_lead_time_days: '14',
+  lead_time_min_days: '',
+  lead_time_max_days: '',
   payment_terms: '',
   notes: '',
   ...emptyRulesDraft()
@@ -109,7 +120,8 @@ const draftFrom = (supplier: Supplier): SupplierDraft => ({
   contact_name: supplier.contact_name,
   email: supplier.email,
   phone: supplier.phone,
-  default_lead_time_days: String(supplier.default_lead_time_days),
+  lead_time_min_days: leadRangeDraftFrom(supplier).min,
+  lead_time_max_days: leadRangeDraftFrom(supplier).max,
   payment_terms: supplier.payment_terms,
   notes: supplier.notes,
   ...rulesDraftFrom(supplier)
@@ -161,13 +173,10 @@ export default function Suppliers() {
     setFormOpen(true);
   };
 
-  const leadTimeError = useMemo(() => {
-    const raw = draft.default_lead_time_days.trim();
-    if (raw === '') return 'Required';
-    const value = Number(raw);
-    if (!Number.isInteger(value) || value < 0) return 'Whole days, zero or more';
-    return null;
-  }, [draft.default_lead_time_days]);
+  const leadTimeError = useMemo(
+    () => leadRangeError(draft.lead_time_min_days, draft.lead_time_max_days),
+    [draft.lead_time_min_days, draft.lead_time_max_days]
+  );
 
   const ruleErrors = useMemo(() => rulesErrors(draft), [draft]);
   const hasRuleErrors = Object.keys(ruleErrors).length > 0;
@@ -182,7 +191,8 @@ export default function Suppliers() {
         contact_name: draft.contact_name.trim(),
         email: draft.email.trim(),
         phone: draft.phone.trim(),
-        default_lead_time_days: Number(draft.default_lead_time_days),
+        // The range, not the old single figure: the server writes that from the slow end (recurring items R3).
+        ...leadRangePayload(draft.lead_time_min_days, draft.lead_time_max_days),
         payment_terms: draft.payment_terms.trim(),
         notes: draft.notes.trim(),
         ...rulesToPayload(draft)
@@ -354,7 +364,7 @@ export default function Suppliers() {
             />
             <Box flexGrow={1} />
             <Typography variant="caption" color="text.secondary">
-              Lead time feeds the reorder engine, which overrides it with the observed median once a vendor has enough receipt history.
+              {LEAD_RANGE_CAPTION}
             </Typography>
           </Stack>
 
@@ -375,7 +385,7 @@ export default function Suppliers() {
                 <TableRow>
                   <TableCell>Vendor</TableCell>
                   <TableCell>Contact</TableCell>
-                  <TableCell align="right">Lead time</TableCell>
+                  <TableCell align="right">{LEAD_RANGE_COLUMN}</TableCell>
                   <TableCell>Terms</TableCell>
                   <TableCell sx={{ minWidth: 220 }}>Rules</TableCell>
                   <TableCell>Accounting link</TableCell>
@@ -416,7 +426,7 @@ export default function Suppliers() {
                         </Typography>
                       </Stack>
                     </TableCell>
-                    <TableCell align="right">{supplier.default_lead_time_days} days</TableCell>
+                    <TableCell align="right">{leadRangeWords(supplier)}</TableCell>
                     <TableCell>{supplier.payment_terms || '—'}</TableCell>
                     <TableCell>
                       <Typography variant="caption">{rulesSummary(supplier) || '—'}</Typography>
@@ -538,16 +548,31 @@ export default function Suppliers() {
                 onChange={(event) => setDraft({ ...draft, phone: event.target.value })}
               />
             </Grid>
-            <Grid size={{ xs: 12, sm: 6 }}>
-              <TextField
-                fullWidth
-                label="Lead time (days)"
-                value={draft.default_lead_time_days}
-                onChange={(event) => setDraft({ ...draft, default_lead_time_days: event.target.value })}
-                error={Boolean(leadTimeError)}
-                helperText={leadTimeError ?? 'Submit to receipt. The reorder engine refines this from real receipts.'}
-                inputProps={{ inputMode: 'numeric' }}
-              />
+            <Grid size={12}>
+              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                <Typography variant="body2">{LEAD_RANGE_LABEL}</Typography>
+                <TextField
+                  size="small"
+                  sx={{ width: 88 }}
+                  value={draft.lead_time_min_days}
+                  onChange={(event) => setDraft({ ...draft, lead_time_min_days: event.target.value })}
+                  error={Boolean(leadTimeError)}
+                  inputProps={{ inputMode: 'numeric', 'aria-label': 'Fastest delivery, in days' }}
+                />
+                <Typography variant="body2">to</Typography>
+                <TextField
+                  size="small"
+                  sx={{ width: 88 }}
+                  value={draft.lead_time_max_days}
+                  onChange={(event) => setDraft({ ...draft, lead_time_max_days: event.target.value })}
+                  error={Boolean(leadTimeError)}
+                  inputProps={{ inputMode: 'numeric', 'aria-label': 'Slowest delivery, in days' }}
+                />
+                <Typography variant="body2">days</Typography>
+              </Stack>
+              <Typography variant="caption" color={leadTimeError ? 'error' : 'text.secondary'} display="block" sx={{ mt: 0.5 }}>
+                {leadTimeError ?? LEAD_RANGE_HELP}
+              </Typography>
             </Grid>
             <Grid size={12}>
               <TextField

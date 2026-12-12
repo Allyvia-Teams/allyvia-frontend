@@ -131,3 +131,81 @@ export const rulesSummary = (supplier: Partial<VendorRulesFields>): string => {
   if (cover !== null) parts.push(`One order lasts ${plural(cover, 'day', 'days')}.`);
   return parts.join(' ');
 };
+
+// ---------------------------------------------------------------------------
+// Delivery time, as a range (recurring items R3 backend, R7 screen)
+// ---------------------------------------------------------------------------
+//
+// "Usually arrives in [min] to [max] days". The reorder engine uses the slow end, so an order goes in early enough
+// for the slow delivery; saving a range also makes the server write the old single figure from the max. Both ends
+// or neither. A vendor with no range is not confirmed: the engine still uses the stored single figure (14 unless
+// somebody typed another), and every surface says it is assumed.
+
+/** The two range fields on a supplier response. Absent on a backend before R3. */
+export interface LeadRangeFields {
+  default_lead_time_days?: number | null;
+  lead_time_min_days?: number | null;
+  lead_time_max_days?: number | null;
+}
+
+export const LEAD_RANGE_LABEL = 'Usually arrives in';
+export const LEAD_RANGE_HELP = 'We order early enough for the longer end. Real deliveries refine this once three have arrived.';
+export const LEAD_RANGE_COLUMN = 'Delivery time';
+export const LEAD_RANGE_CAPTION =
+  'Delivery time feeds the reorder engine. It orders for the longer end, and uses the measured median once three deliveries have arrived.';
+
+/** The most days the form accepts at either end. */
+export const MAX_LEAD_DAYS = 365;
+
+/** The form's text for the two ends. */
+export const leadRangeDraftFrom = (supplier: LeadRangeFields | null | undefined): { min: string; max: string } => ({
+  min: asText(supplier?.lead_time_min_days),
+  max: asText(supplier?.lead_time_max_days)
+});
+
+const leadEndError = (text: string): string | null => {
+  if (!/^\d+$/.test(text)) return 'Whole days, zero or more';
+  if (Number(text) > MAX_LEAD_DAYS) return `At most ${MAX_LEAD_DAYS} days`;
+  return null;
+};
+
+/** Why the range cannot be saved, or null. Blank at both ends is fine: it clears the range. */
+export const leadRangeError = (min: string, max: string): string | null => {
+  const low = min.trim();
+  const high = max.trim();
+  if (low === '' && high === '') return null;
+  if (low === '' || high === '') return 'Give both ends, or leave both blank';
+  const endError = leadEndError(low) ?? leadEndError(high);
+  if (endError) return endError;
+  if (Number(low) > Number(high)) return 'The first number cannot be above the second';
+  return null;
+};
+
+/** The two fields for a create or a PATCH. Throws on an invalid range: callers gate on `leadRangeError`. */
+export const leadRangePayload = (min: string, max: string): { lead_time_min_days: number | null; lead_time_max_days: number | null } => {
+  if (leadRangeError(min, max) !== null) throw new Error('Delivery time is not valid');
+  const low = min.trim();
+  const high = max.trim();
+  if (low === '') return { lead_time_min_days: null, lead_time_max_days: null };
+  return { lead_time_min_days: Number(low), lead_time_max_days: Number(high) };
+};
+
+const days = (n: number): string => `${n.toLocaleString('en-US')} ${n === 1 ? 'day' : 'days'}`;
+
+const wholeDays = (value: unknown): number | null => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null);
+
+/**
+ * The vendors table's cell: `5 to 9 days`, `7 days` when both ends are equal, `Not set (14 days assumed)` with no
+ * range. The assumed figure is the vendor's own stored one, which is what the engine uses and what the reorder card
+ * prints: 14 for every vendor nobody typed. A backend before R3 sends no range keys, and the cell then reads as it
+ * did before (`14 days`).
+ */
+export const leadRangeWords = (supplier: LeadRangeFields): string => {
+  const stated = wholeDays(supplier.default_lead_time_days) ?? 14;
+  if (!('lead_time_min_days' in supplier) && !('lead_time_max_days' in supplier)) return days(stated);
+  const low = wholeDays(supplier.lead_time_min_days);
+  const high = wholeDays(supplier.lead_time_max_days);
+  if (low === null || high === null) return `Not set (${days(stated)} assumed)`;
+  if (low === high) return days(high);
+  return `${low.toLocaleString('en-US')} to ${days(high)}`;
+};

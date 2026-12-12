@@ -139,7 +139,8 @@ import {
 } from './reorder';
 import { heldNote as heldNoteFor } from 'views/settings/oneOffSettings';
 import { useQueryClient } from '@tanstack/react-query';
-import { inboxRecurringLine, joinNotes } from './recurring';
+import { inboxRecurringLine, joinNotes, recurringError, stopReorderingDone, stopReorderingPayload } from './recurring';
+import { setRecurring } from 'api/inventoryRecurring.api';
 import { RECURRING_QUERY_KEY, useRecurringSummary } from './useRecurringSummary';
 import { formatQuantity } from './stockFormat';
 import { isAdminOrAbove } from 'utils/role';
@@ -305,6 +306,32 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
       }
     },
     [closeSnackbar, enqueueSnackbar, load, loadGate, onChanged, queryClient]
+  );
+
+  // Recurring items R7: "Stop reordering" on a slow row unticks its item (the style, when it has one). With the gate
+  // on the row is a held slow-repeat row and the untick hides it at once; with the gate off it is a live suggestion
+  // that the next run retires. Both lists, the held piles and the shared recurring summary are read again.
+  const stopReordering = useCallback(
+    async (row: ReorderSuggestion) => {
+      const payload = stopReorderingPayload(row);
+      if (!payload) return;
+      setBusy(true);
+      setActionError(null);
+      try {
+        await setRecurring(payload);
+        setNotice(stopReorderingDone(row.name, row.status === 'held'));
+        setCreated([]);
+        await Promise.all([load(), loadGate()]);
+        setHeldRefresh((n) => n + 1);
+        void queryClient.invalidateQueries({ queryKey: RECURRING_QUERY_KEY });
+        onChanged?.();
+      } catch (err) {
+        setActionError(recurringError(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [load, loadGate, onChanged, queryClient]
   );
 
   // The timer calls the LATEST commitAnswer, so a store change inside the Undo window reloads the store on screen.
@@ -805,6 +832,7 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
               onDismiss={(row) => openDialog({ kind: 'dismiss', rows: [row] })}
               focused={suggestion.id === focusedId}
               gateSentence={gateSentence(readGateVerdict(suggestion.gate))}
+              onStopReordering={stopReordering}
               onOpenPurchaseOrder={(row) => navigate(purchaseOrderRoute(row.purchase_order_id))}
             />
           ))}
@@ -826,7 +854,13 @@ export default function ReorderInbox({ embedded = false, onChanged }: ReorderInb
       {gateView.shown && gateSummary?.on && (
         <>
           <ReorderAskSection styles={shownAskStyles} loading={gateLoading} problem={null} onAnswer={answerStyle} />
-          <ReorderHeldSections summary={gateSummary} locationId={locationFilter} refreshKey={heldRefresh} />
+          <ReorderHeldSections
+            summary={gateSummary}
+            locationId={locationFilter}
+            refreshKey={heldRefresh}
+            onStopReordering={stopReordering}
+            stopDisabledReason={!isAdmin ? NON_ADMIN_REORDER_NOTICE : busy ? 'Saving' : null}
+          />
         </>
       )}
     </Stack>

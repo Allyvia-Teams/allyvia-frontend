@@ -37,6 +37,7 @@ import {
   REORDER_INBOX_PATH,
   ReorderInbox,
   UrgentStockout,
+  describeOrderBy,
   describeStockout,
   normalizeReorderResponse,
   reorderInboxHref,
@@ -58,6 +59,8 @@ const StockoutRow = ({ entry }: { entry: UrgentStockout }) => {
   const theme = useTheme();
   const { suggestion, urgency, leadTime } = entry;
   const stockout = describeStockout(suggestion);
+  // Recurring items R7: when the row carries the day to order by (the switch is on), that is the line to act on.
+  const orderBy = describeOrderBy(suggestion, new Date());
   const accent = urgency.color === 'error' ? theme.palette.error.main : theme.palette.warning.main;
   const variant = [suggestion.size, suggestion.color].filter(Boolean).join(' · ');
 
@@ -97,6 +100,17 @@ const StockoutRow = ({ entry }: { entry: UrgentStockout }) => {
             {suggestion.location_name} — {stockout.headline}
           </Typography>
         </Tooltip>
+        {orderBy && (
+          <Typography
+            variant="caption"
+            noWrap
+            component="div"
+            sx={{ fontWeight: 600 }}
+            color={orderBy.tone === 'error' ? 'error.main' : orderBy.tone === 'warning' ? 'warning.dark' : 'text.primary'}
+          >
+            {orderBy.headline}
+          </Typography>
+        )}
       </Box>
 
       <Tooltip title="What the engine suggests ordering. Open the row to see the arithmetic behind it.">

@@ -25,6 +25,9 @@ export interface Supplier {
   phone: string;
   address: Record<string, unknown>;
   default_lead_time_days: number;
+  /** Recurring items R3: the delivery range, both ends or neither (null). Absent from a backend before R3. */
+  lead_time_min_days?: number | null;
+  lead_time_max_days?: number | null;
   payment_terms: string;
   notes: string;
   /** Owner trust T4: the rules agreed with the vendor. Present on every supplier response. */

@@ -54,6 +54,10 @@ export interface LegacyInventoryItem {
   /** Recurring items R1/R2, only while the company's switch is on. */
   is_recurring?: boolean;
   stock_state?: 'ok' | 'low' | 'out' | 'sold_through' | null;
+  /** Recurring items R4, only while the switch is on: the number the item is judged low against, and where it came
+   * from (`typed` | `derived` | `none`). Read through views/inventory/reorder.ts::lowStockNumberWords. */
+  low_stock_point?: number | null;
+  low_stock_point_source?: string;
 }
 
 export interface PaginationInfo {

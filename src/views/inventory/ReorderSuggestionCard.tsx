@@ -39,7 +39,12 @@ import {
   ReorderSuggestion,
   checkRationaleArithmetic,
   describeLeadTime,
+  describeOrderBy,
   describeStockout,
+  isSlowRow,
+  lowStockNumberWords,
+  paceChip,
+  rowNotes,
   formatCoverage,
   readRationale,
   readRationaleMeta,
@@ -47,6 +52,7 @@ import {
   reorderStatusLabel,
   reorderUrgency
 } from './reorder';
+import { STOP_REORDERING, STOP_REORDERING_HELP } from './recurring';
 import { formatQuantity } from './stockFormat';
 
 export interface ReorderSuggestionCardProps {
@@ -70,6 +76,10 @@ export interface ReorderSuggestionCardProps {
   focused?: boolean;
   /** The reorder gate's sentence (Fix 1): why this row is a repeat item worth restocking. Empty draws nothing. */
   gateSentence?: string;
+  /** Recurring items R7: untick a slow row's item. Absent, no button is drawn. */
+  onStopReordering?: (suggestion: ReorderSuggestion) => void;
+  /** The browser's "now", for the order-by line. Defaults to the render's clock. */
+  today?: Date;
 }
 
 /** SKU, size and colour — whichever the variant actually has. */
@@ -89,7 +99,9 @@ export default function ReorderSuggestionCard({
   onDismiss,
   onOpenPurchaseOrder,
   focused = false,
-  gateSentence = ''
+  gateSentence = '',
+  onStopReordering,
+  today
 }: ReorderSuggestionCardProps) {
   const theme = useTheme();
   const rationale = suggestion.rationale;
@@ -105,6 +117,12 @@ export default function ReorderSuggestionCard({
   const isLive = suggestion.status === 'suggested';
   const hasReorderPoint = suggestion.current_reorder_point !== null && suggestion.current_reorder_point !== undefined;
   const variant = variantLine(suggestion);
+  // Recurring items R7, each null while the company's switch is off (the row carries none of the keys).
+  const orderBy = describeOrderBy(suggestion, today ?? new Date());
+  const lowStockNumber = lowStockNumberWords(suggestion);
+  const pace = paceChip(suggestion);
+  const notes = rowNotes(suggestion);
+  const slow = isSlowRow(suggestion);
 
   return (
     <Paper
@@ -159,6 +177,7 @@ export default function ReorderSuggestionCard({
           </Box>
 
           <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap justifyContent="flex-end">
+            {pace && <AllyviaChip size="small" variant="outlined" color={slow ? 'warning' : 'default'} label={pace} />}
             <AllyviaChip
               size="small"
               color={urgency.color}
@@ -197,6 +216,21 @@ export default function ReorderSuggestionCard({
             <Typography variant="caption" color="text.secondary">
               {stockout.detail}
             </Typography>
+            {orderBy && (
+              <Typography
+                variant="body2"
+                sx={{ fontWeight: 600, mt: 0.5 }}
+                color={orderBy.tone === 'error' ? 'error.main' : orderBy.tone === 'warning' ? 'warning.dark' : 'text.primary'}
+                data-testid="reorder-order-by"
+              >
+                {orderBy.headline}
+              </Typography>
+            )}
+            {notes.map((note) => (
+              <Typography key={note} variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+                {note}
+              </Typography>
+            ))}
           </Box>
         </Stack>
 
@@ -342,10 +376,16 @@ export default function ReorderSuggestionCard({
               {formatQuantity(suggestion.current_reorder_point ?? null)} now → {formatQuantity(suggestion.suggested_reorder_point ?? null)}{' '}
               suggested
             </Typography>
-            {!hasReorderPoint && (
-              <Typography variant="caption" color="text.secondary">
-                No reorder point is set today, so nothing flags this item as low anywhere in the app.
+            {lowStockNumber !== null ? (
+              <Typography variant="caption" color="text.secondary" display="block" data-testid="reorder-low-stock-number">
+                Low-stock number: {lowStockNumber}
               </Typography>
+            ) : (
+              !hasReorderPoint && (
+                <Typography variant="caption" color="text.secondary">
+                  No reorder point is set today, so nothing flags this item as low anywhere in the app.
+                </Typography>
+              )
             )}
           </Box>
 
@@ -362,6 +402,21 @@ export default function ReorderSuggestionCard({
                 </Button>
               </span>
             </Tooltip>
+            {slow && onStopReordering && (
+              <Tooltip title={selectable ? STOP_REORDERING_HELP : disabledReason}>
+                <span>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="warning"
+                    disabled={!selectable}
+                    onClick={() => onStopReordering(suggestion)}
+                  >
+                    {STOP_REORDERING}
+                  </Button>
+                </span>
+              </Tooltip>
+            )}
             {isLive && (
               <Tooltip title={selectable ? 'Take this suggestion out of the inbox' : disabledReason}>
                 <span>

@@ -196,7 +196,10 @@ export function toItem(legacyItem: LegacyInventoryItem): Item {
     product: (legacyItem as any).product ?? null,
     // Recurring items R1/R2: carried only when the server sent them (the switch is on), so an off row is unchanged.
     ...(typeof legacyItem.is_recurring === 'boolean' ? { is_recurring: legacyItem.is_recurring } : {}),
-    ...(legacyItem.stock_state !== undefined ? { stock_state: legacyItem.stock_state } : {})
+    ...(legacyItem.stock_state !== undefined ? { stock_state: legacyItem.stock_state } : {}),
+    // Recurring items R4/R7: the low-stock number and its source, also only when sent.
+    ...(legacyItem.low_stock_point !== undefined ? { low_stock_point: legacyItem.low_stock_point } : {}),
+    ...(typeof legacyItem.low_stock_point_source === 'string' ? { low_stock_point_source: legacyItem.low_stock_point_source } : {})
   };
 }
 
