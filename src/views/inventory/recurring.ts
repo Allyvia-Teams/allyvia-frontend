@@ -366,3 +366,21 @@ export const flagBasis = (enabled: boolean, surface: FlagSurface = 'today'): { l
   if (!enabled) return OFF_BASIS[surface];
   return surface === 'analytics' ? { low: capitalise(ON_BASIS.low), out: capitalise(ON_BASIS.out) } : ON_BASIS;
 };
+
+// ---------------------------------------------------------------------------
+// "Stop reordering" on a slow row (recurring items R7)
+// ---------------------------------------------------------------------------
+
+export const STOP_REORDERING = 'Stop reordering';
+export const STOP_REORDERING_HELP = 'Take it off your recurring items: every size and colour of the style. It is never deleted.';
+
+/** The POST body: untick the row's item (the server unticks its style when it has one). Null without an item id. */
+export const stopReorderingPayload = (row: { inventory_item_id?: number | null }): RecurringPayload | null =>
+  typeof row.inventory_item_id === 'number' ? recurringPayload({ itemIds: [row.inventory_item_id] }, false) : null;
+
+/**
+ * What she reads after it saved. With the reorder gate on the held slow row leaves at once (the untick hides it);
+ * with the gate off the row is a live suggestion, which the next run retires.
+ */
+export const stopReorderingDone = (name: string, leavesNow: boolean): string =>
+  `${name} is off your recurring items.${leavesNow ? '' : ' It leaves this list on the next run.'}`;

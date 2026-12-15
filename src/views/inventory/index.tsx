@@ -68,6 +68,7 @@ import {
 import { withGarmentFields } from './garmentFields';
 import StockAdjustDialog from './StockAdjustDialog';
 import { bulkDone, itemIdsFrom, quantityTone, recurringCell, recurringError, recurringPayload } from './recurring';
+import { lowStockNumberWords, showsLowStockNumbers } from './reorder';
 import { RECURRING_QUERY_KEY } from './useRecurringSummary';
 import { setRecurring } from 'api/inventoryRecurring.api';
 import { withoutParam } from './tabs';
@@ -619,6 +620,27 @@ const InventoryPage: React.FC = () => {
         );
       }
     },
+    // The low-stock number (R7), only while the server sends it (the company's recurring switch is on): typed, worked
+    // out from sales and delivery time, or none yet.
+    ...(showsLowStockNumbers(rows)
+      ? [
+          {
+            field: 'low_stock_point',
+            headerName: 'Low-stock number',
+            width: 160,
+            renderCell: (params: any) =>
+              params.row.item_type === 'Service' || params.row.item_type === 'NonInventory' ? (
+                <Typography variant="body2" color="text.secondary">
+                  N/A
+                </Typography>
+              ) : (
+                <Typography variant="body2" color={params.row.low_stock_point_source === 'none' ? 'text.secondary' : 'text.primary'}>
+                  {lowStockNumberWords(params.row) ?? ''}
+                </Typography>
+              )
+          } as TableColumnConfig
+        ]
+      : []),
     {
       field: 'max_stock_level',
       headerName: 'Max Stock',

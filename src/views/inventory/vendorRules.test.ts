@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  LEAD_RANGE_HELP,
+  LEAD_RANGE_LABEL,
   emptyRulesDraft,
+  leadRangeDraftFrom,
+  leadRangeError,
+  leadRangePayload,
+  leadRangeWords,
   REORDER_POLICY_OPTIONS,
   rulesDraftFrom,
   rulesErrors,
@@ -174,5 +180,68 @@ describe('policy options', () => {
       ['anytime', 'Any time'],
       ['seasonal', 'One order per season']
     ]);
+  });
+});
+
+describe('delivery time as a range (recurring items R7)', () => {
+  it('leadRangeError: both blank is fine, one blank is not', () => {
+    expect(leadRangeError('', '')).toBeNull();
+    expect(leadRangeError('  ', ' ')).toBeNull();
+    expect(leadRangeError('5', '')).toBe('Give both ends, or leave both blank');
+    expect(leadRangeError('', '9')).toBe('Give both ends, or leave both blank');
+  });
+
+  it('leadRangeError: whole days, 0 to 365, the first not above the second', () => {
+    expect(leadRangeError('5', '9')).toBeNull();
+    expect(leadRangeError('0', '0')).toBeNull();
+    expect(leadRangeError('7', '7')).toBeNull();
+    expect(leadRangeError('0', '365')).toBeNull();
+    expect(leadRangeError('9', '5')).toBe('The first number cannot be above the second');
+    expect(leadRangeError('5', '366')).toBe('At most 365 days');
+    expect(leadRangeError('366', '400')).toBe('At most 365 days');
+    expect(leadRangeError('2.5', '9')).toBe('Whole days, zero or more');
+    expect(leadRangeError('-1', '9')).toBe('Whole days, zero or more');
+    expect(leadRangeError('a week', '9')).toBe('Whole days, zero or more');
+  });
+
+  it('leadRangePayload: numbers, or nulls to clear; refuses an invalid range', () => {
+    expect(leadRangePayload(' 5 ', '9')).toEqual({ lead_time_min_days: 5, lead_time_max_days: 9 });
+    expect(leadRangePayload('0', '0')).toEqual({ lead_time_min_days: 0, lead_time_max_days: 0 });
+    expect(leadRangePayload('', '')).toEqual({ lead_time_min_days: null, lead_time_max_days: null });
+    expect(() => leadRangePayload('9', '5')).toThrow();
+    expect(() => leadRangePayload('5', '')).toThrow();
+  });
+
+  it('leadRangeDraftFrom: the stored ends as text, blank when unset', () => {
+    expect(leadRangeDraftFrom({ lead_time_min_days: 5, lead_time_max_days: 9 })).toEqual({ min: '5', max: '9' });
+    expect(leadRangeDraftFrom({ lead_time_min_days: 0, lead_time_max_days: 0 })).toEqual({ min: '0', max: '0' });
+    expect(leadRangeDraftFrom({ lead_time_min_days: null, lead_time_max_days: null })).toEqual({ min: '', max: '' });
+    expect(leadRangeDraftFrom(null)).toEqual({ min: '', max: '' });
+  });
+
+  it('leadRangeWords: a range, one figure, or not set with the days assumed', () => {
+    expect(leadRangeWords({ default_lead_time_days: 9, lead_time_min_days: 5, lead_time_max_days: 9 })).toBe('5 to 9 days');
+    expect(leadRangeWords({ default_lead_time_days: 7, lead_time_min_days: 7, lead_time_max_days: 7 })).toBe('7 days');
+    expect(leadRangeWords({ default_lead_time_days: 1, lead_time_min_days: 1, lead_time_max_days: 1 })).toBe('1 day');
+    expect(leadRangeWords({ default_lead_time_days: 14, lead_time_min_days: null, lead_time_max_days: null })).toBe(
+      'Not set (14 days assumed)'
+    );
+  });
+
+  it('leadRangeWords: a cleared range assumes the figure the engine still uses', () => {
+    // Clearing a 5 to 9 range leaves the stored single figure at 9; the engine and the reorder card use 9.
+    expect(leadRangeWords({ default_lead_time_days: 9, lead_time_min_days: null, lead_time_max_days: null })).toBe(
+      'Not set (9 days assumed)'
+    );
+  });
+
+  it('leadRangeWords: a backend without the range keys reads as before', () => {
+    expect(leadRangeWords({ default_lead_time_days: 14 })).toBe('14 days');
+    expect(leadRangeWords({ default_lead_time_days: 10 })).toBe('10 days');
+  });
+
+  it('the form copy', () => {
+    expect(LEAD_RANGE_LABEL).toBe('Usually arrives in');
+    expect(LEAD_RANGE_HELP).toBe('We order early enough for the longer end. Real deliveries refine this once three have arrived.');
   });
 });

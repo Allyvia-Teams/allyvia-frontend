@@ -90,6 +90,17 @@ export interface ReorderSuggestion {
   generated_at?: string;
   /** The reorder gate's verdict (Fix 1), only on a row it judged. Read via reorderGate.ts::readGateVerdict. */
   gate?: unknown;
+  /**
+   * Recurring items R5, only while the company's recurring switch is on (absent off, so an off row reads as it
+   * did): the engine's worked-out low-stock number (null when there is none), the expected sell-out date, the last
+   * day an order still lands before the shelf is empty, the pace (`fast` | `steady` | `slow` | `unknown`), and the
+   * notes the engine wrote for the row, each its own sentence.
+   */
+  low_stock_point?: number | null;
+  expected_sellout_date?: string | null;
+  order_by_date?: string | null;
+  pace?: string | null;
+  notes?: string[];
 }
 
 /** The 20-key working. Typed loosely on purpose — every read below is guarded. */
@@ -314,6 +325,10 @@ export interface LeadTimeProvenance {
  * so the copy says "too few" rather than inventing the threshold, the same
  * discipline stockSeverity applies to a missing reorder point.
  */
+/** The not-confirmed case: the vendor has no delivery time set, so the stored figure (14 unless typed) is assumed. */
+export const assumedLeadTimeDetail = (days: number | null): string =>
+  `No delivery time set for this vendor, so ${days === null ? 'a default' : `${formatQuantity(days)} ${days === 1 ? 'day' : 'days'}`} is assumed.`;
+
 export const describeLeadTime = (rationale: Rationale): LeadTimeProvenance => {
   const source = readText(rationale, 'lead_time_source') ?? '';
   const days = readInt(rationale, 'lead_time_days');
@@ -332,6 +347,19 @@ export const describeLeadTime = (rationale: Rationale): LeadTimeProvenance => {
       isLeadTime: true,
       observations,
       observationsUnused: false
+    };
+  }
+
+  // Recurring items R3/R5: a vendor nobody gave a delivery time. The key is written only while the recurring switch
+  // is on, so an off row keeps the wording below.
+  if (source === 'supplier_stated' && rationale?.['lead_time_confirmed'] === false) {
+    return {
+      source,
+      label: 'Assumed',
+      detail: assumedLeadTimeDetail(days),
+      isLeadTime: true,
+      observations,
+      observationsUnused: count > 0
     };
   }
 
@@ -1106,14 +1134,160 @@ export interface UrgentStockout {
  * next-day supplier is comfortable at 3 — so grouping by colour would move the
  * later stockout above the sooner one.
  */
-export const urgentStockouts = (rows: ReorderSuggestion[] | null | undefined): UrgentStockout[] =>
-  (rows ?? []).reduce<UrgentStockout[]>((urgent, suggestion) => {
-    if (!suggestion.forecast_stockout_date) return urgent;
+export const urgentStockouts = (rows: ReorderSuggestion[] | null | undefined): UrgentStockout[] => {
+  const urgent = (rows ?? []).reduce<UrgentStockout[]>((picked, suggestion) => {
+    if (!suggestion.forecast_stockout_date) return picked;
     const urgency = reorderUrgency(suggestion.days_until_stockout, suggestion.lead_time_days);
-    if (urgency.level !== 'critical' && urgency.level !== 'warning') return urgent;
-    urgent.push({ suggestion, urgency, leadTime: describeLeadTime(suggestion.rationale) });
-    return urgent;
+    if (urgency.level !== 'critical' && urgency.level !== 'warning') return picked;
+    picked.push({ suggestion, urgency, leadTime: describeLeadTime(suggestion.rationale) });
+    return picked;
   }, []);
+  // Recurring items R7: while the rows carry the day to order by (the recurring switch is on), that day decides the
+  // order: the sooner the order must go in, the higher the row. Rows without one go last, in the order given.
+  // Without the field anywhere, the server's order above stands, untouched.
+  if (!urgent.some((entry) => hasOrderBy(entry.suggestion))) return urgent;
+  return [...urgent].sort((a, b) => compareOrderBy(a.suggestion, b.suggestion));
+};
+
+const hasOrderBy = (row: Pick<ReorderSuggestion, 'order_by_date'>): boolean => isIsoDay(row.order_by_date);
+
+/** Earlier order-by day first; a row without one after every row with one; ties keep their order (stable sort). */
+const compareOrderBy = (a: ReorderSuggestion, b: ReorderSuggestion): number => {
+  const dayA = hasOrderBy(a) ? (a.order_by_date as string) : null;
+  const dayB = hasOrderBy(b) ? (b.order_by_date as string) : null;
+  if (dayA === dayB) return 0;
+  if (dayA === null) return 1;
+  if (dayB === null) return -1;
+  return dayA < dayB ? -1 : 1;
+};
+
+// ---------------------------------------------------------------------------
+// When to order, the low-stock number, and pace (recurring items R7)
+// ---------------------------------------------------------------------------
+//
+// Dates on this wire are calendar days ("YYYY-MM-DD"), the store's own. They are compared and counted as calendar
+// days and never turned into a Date at midnight UTC, which west of Greenwich is the evening before. "Today" is the
+// browser's own calendar day, read from its local fields.
+
+const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const isIsoDay = (value: unknown): value is string => typeof value === 'string' && ISO_DAY.test(value);
+
+/** The browser's local calendar day as "YYYY-MM-DD". */
+export const localIsoDay = (now: Date): string =>
+  `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+/** "2026-12-09" as "Dec 9", the way the reorder card says a day. Month names fixed here, never from a locale. */
+export const shortDay = (iso: string): string => {
+  const match = ISO_DAY.exec(iso);
+  if (!match) return iso;
+  return `${MONTHS[Number(match[2]) - 1]} ${Number(match[3])}`;
+};
+
+/** Whole calendar days from `from` to `to`, both "YYYY-MM-DD" (UTC arithmetic on the day numbers, so no DST hour). */
+export const daysBetween = (from: string, to: string): number => {
+  const day = (iso: string) => {
+    const [, y, m, d] = ISO_DAY.exec(iso) as RegExpExecArray;
+    return Date.UTC(Number(y), Number(m) - 1, Number(d)) / 86_400_000;
+  };
+  return Math.round(day(to) - day(from));
+};
+
+export interface OrderByReading {
+  headline: string;
+  tone: 'error' | 'warning' | 'default';
+}
+
+/**
+ * When to order, in words, against the browser's own calendar day:
+ *   - the day is ahead: `Order by Dec 9`
+ *   - it is today: `Order today` (warning)
+ *   - it has passed: `Order now: new stock would arrive about 4 days after the shelf is empty` (error), where the
+ *     days are (today + delivery time) minus the expected sell-out date, never below 0. That is the engine's own
+ *     gap (`sellout.gap_days`); the order-by day keeps the safety days, so "about 0 days" can happen and is said as
+ *     the engine says it (owner, 2026-12-12).
+ * Null when the row has no day to order by (the switch is off, or nothing sells).
+ */
+export const describeOrderBy = (
+  row: Pick<ReorderSuggestion, 'order_by_date' | 'expected_sellout_date' | 'forecast_stockout_date' | 'lead_time_days'>,
+  today: Date
+): OrderByReading | null => {
+  if (!isIsoDay(row.order_by_date)) return null;
+  const now = localIsoDay(today);
+  const ahead = daysBetween(now, row.order_by_date);
+  if (ahead > 0) return { headline: `Order by ${shortDay(row.order_by_date)}`, tone: 'default' };
+  if (ahead === 0) return { headline: 'Order today', tone: 'warning' };
+  const sellout = isIsoDay(row.expected_sellout_date)
+    ? row.expected_sellout_date
+    : isIsoDay(row.forecast_stockout_date)
+      ? row.forecast_stockout_date
+      : null;
+  const lead = typeof row.lead_time_days === 'number' && Number.isFinite(row.lead_time_days) ? row.lead_time_days : null;
+  if (sellout === null || lead === null) return { headline: 'Order now', tone: 'error' };
+  const gap = Math.max(0, lead - daysBetween(now, sellout));
+  return {
+    headline: `Order now: new stock would arrive about ${gap} ${gap === 1 ? 'day' : 'days'} after the shelf is empty`,
+    tone: 'error'
+  };
+};
+
+/**
+ * The number an item is judged low against, and where it came from: `15 (worked out)`, `4 (typed)`, or
+ * `No number yet`. A typed reorder point always wins, as it does on the server.
+ *
+ * Two row shapes: an item row (`low_stock_point` with `low_stock_point_source`, `typed | derived | none`) and a
+ * reorder row (the engine's worked-out `low_stock_point` beside the item's typed `current_reorder_point`). Null when
+ * the row carries no `low_stock_point` key at all: the switch is off, and nothing is drawn.
+ */
+export const lowStockNumberWords = (row: {
+  low_stock_point?: number | null;
+  low_stock_point_source?: string | null;
+  current_reorder_point?: number | null;
+}): string | null => {
+  if (!('low_stock_point' in row)) return null;
+  const point = typeof row.low_stock_point === 'number' && Number.isFinite(row.low_stock_point) ? row.low_stock_point : null;
+  if ('low_stock_point_source' in row) {
+    if (point === null || row.low_stock_point_source === 'none') return 'No number yet';
+    return `${formatQuantity(point)} (${row.low_stock_point_source === 'typed' ? 'typed' : 'worked out'})`;
+  }
+  const typed =
+    typeof row.current_reorder_point === 'number' && Number.isFinite(row.current_reorder_point) ? row.current_reorder_point : null;
+  if (typed !== null) return `${formatQuantity(typed)} (typed)`;
+  if (point !== null) return `${formatQuantity(point)} (worked out)`;
+  return 'No number yet';
+};
+
+/**
+ * The style matrix tooltip's number clause: ` · low-stock number 15 (worked out)` while the variant carries the
+ * recurring fields, else today's ` · reorder at 4` (or nothing without a reorder point).
+ */
+export const matrixPointNote = (variant: {
+  reorder_point?: number | null;
+  low_stock_point?: number | null;
+  low_stock_point_source?: string | null;
+}): string => {
+  const words = lowStockNumberWords(variant);
+  if (words !== null) return ` · low-stock number ${words}`;
+  return variant.reorder_point !== null && variant.reorder_point !== undefined ? ` · reorder at ${variant.reorder_point}` : '';
+};
+
+/** The Items grid shows its Low-stock number column only while the rows carry the source (the switch is on). */
+export const showsLowStockNumbers = (rows: ReadonlyArray<object>): boolean => rows.some((row) => 'low_stock_point_source' in row);
+
+/** `Fast seller`, `Slow mover`, or null (steady, unknown, or the switch is off). */
+export const paceChip = (row: Pick<ReorderSuggestion, 'pace'>): string | null => {
+  if (row.pace === 'fast') return 'Fast seller';
+  if (row.pace === 'slow') return 'Slow mover';
+  return null;
+};
+
+/** A slow recurring row: it gets a note and a "Stop reordering" button instead of a card. */
+export const isSlowRow = (row: Pick<ReorderSuggestion, 'pace'>): boolean => row.pace === 'slow';
+
+/** The engine's notes for a row, each its own sentence; blanks and non-strings dropped. */
+export const rowNotes = (row: Pick<ReorderSuggestion, 'notes'>): string[] =>
+  Array.isArray(row.notes) ? row.notes.filter((note): note is string => typeof note === 'string' && note.trim() !== '') : [];
 
 // ---------------------------------------------------------------------------
 // The dashboard deep link

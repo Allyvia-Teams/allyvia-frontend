@@ -41,6 +41,10 @@ export interface InventoryItem {
   is_recurring?: boolean;
   /** Recurring items R2, only while the switch is on: the item's flag at all stores, null when it is stocked nowhere. */
   stock_state?: 'ok' | 'low' | 'out' | 'sold_through' | null;
+  /** Recurring items R4, only while the switch is on: the number the item is judged low against, and where it came
+   * from (`typed` | `derived` | `none`). Read through views/inventory/reorder.ts::lowStockNumberWords. */
+  low_stock_point?: number | null;
+  low_stock_point_source?: string;
 }
 
 /** The style a variant belongs to, as much of it as a variant row needs.

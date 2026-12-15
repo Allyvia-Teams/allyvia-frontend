@@ -14,6 +14,7 @@ import { ProductVariant } from 'api/inventoryStock.api';
 import { toGrid } from './matrix';
 import { formatQuantity, type StockSeverity } from './stockFormat';
 import { onHandLabel, severityNote, variantSeverity } from './recurring';
+import { matrixPointNote } from './reorder';
 
 const cellSx = (severity: StockSeverity) => {
   if (severity === 'out') return { bgcolor: 'error.light', color: 'error.dark', fontWeight: 700 };
@@ -50,12 +51,15 @@ export default function StyleMatrixGrid({ variants, onSelectVariant }: StyleMatr
               <Typography variant="body2" sx={{ minWidth: 160 }}>
                 {variant.sku ?? variant.name}
               </Typography>
-              <Chip
-                size="small"
-                label={onHandLabel(formatQuantity(variant.quantity_on_hand), severity)}
-                color={severity === 'out' ? 'error' : severity === 'low' ? 'warning' : 'default'}
-                variant={severity === 'ok' ? 'outlined' : 'filled'}
-              />
+              {/* The same note the grid cells carry (recurring items R7: the low-stock number and its source). */}
+              <Tooltip title={`${variant.sku ?? variant.name}${matrixPointNote(variant)}${severityNote(severity)}`}>
+                <Chip
+                  size="small"
+                  label={onHandLabel(formatQuantity(variant.quantity_on_hand), severity)}
+                  color={severity === 'out' ? 'error' : severity === 'low' ? 'warning' : 'default'}
+                  variant={severity === 'ok' ? 'outlined' : 'filled'}
+                />
+              </Tooltip>
             </Stack>
           );
         })}
@@ -92,12 +96,7 @@ export default function StyleMatrixGrid({ variants, onSelectVariant }: StyleMatr
                 }
                 const severity = variantSeverity(variant);
                 return (
-                  <Tooltip
-                    key={size}
-                    title={`${variant.sku ?? variant.name}${
-                      variant.reorder_point !== null ? ` · reorder at ${variant.reorder_point}` : ''
-                    }${severityNote(severity)}`}
-                  >
+                  <Tooltip key={size} title={`${variant.sku ?? variant.name}${matrixPointNote(variant)}${severityNote(severity)}`}>
                     <TableCell
                       align="center"
                       onClick={() => onSelectVariant?.(variant)}

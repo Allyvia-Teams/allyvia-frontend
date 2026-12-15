@@ -2,6 +2,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  STOP_REORDERING,
+  stopReorderingDone,
+  stopReorderingPayload,
   RECURRING_HELP,
   RECURRING_LABEL,
   RECURRING_ON_STYLE,
@@ -328,5 +331,19 @@ describe('flagBasis', () => {
       low: 'Recurring items at or below their low-stock number',
       out: 'Recurring items with nothing on hand'
     });
+  });
+});
+
+describe('Stop reordering (recurring items R7)', () => {
+  it("unticks the row's item, and sends nothing without one", () => {
+    expect(stopReorderingPayload({ inventory_item_id: 12 })).toEqual({ item_ids: [12], recurring: false });
+    expect(stopReorderingPayload({ inventory_item_id: null })).toBeNull();
+    expect(stopReorderingPayload({})).toBeNull();
+  });
+
+  it('says whether the row leaves now or on the next run', () => {
+    expect(STOP_REORDERING).toBe('Stop reordering');
+    expect(stopReorderingDone('Felt Hat', true)).toBe('Felt Hat is off your recurring items.');
+    expect(stopReorderingDone('Felt Hat', false)).toBe('Felt Hat is off your recurring items. It leaves this list on the next run.');
   });
 });

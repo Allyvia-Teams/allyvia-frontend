@@ -107,6 +107,7 @@ import {
   supplierListQuery,
   validatePoDraft
 } from './purchasing';
+import { leadRangeWords } from './vendorRules';
 import { EM_DASH, formatDelta, formatQuantity } from './stockFormat';
 import { inventoryHref } from './tabs';
 import { newIdempotencyKey } from 'utils/idempotency';
@@ -705,7 +706,7 @@ export default function PurchaseOrderEditor() {
                   {suppliers.map((supplier) => (
                     <MenuItem key={supplier.id} value={supplier.id}>
                       {supplier.name}
-                      {supplier.default_lead_time_days ? ` · ${supplier.default_lead_time_days}d lead time` : ''}
+                      {` · ${leadRangeWords(supplier)}`}
                     </MenuItem>
                   ))}
                 </TextField>
