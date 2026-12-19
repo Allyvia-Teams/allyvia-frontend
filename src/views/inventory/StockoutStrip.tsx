@@ -14,7 +14,10 @@
 //   1. The request did not come back. That is NOT "nothing is urgent" — it is a
 //      failed check, and saying "you're fine" on its behalf is the one thing a
 //      stockout warning must never do. It gets an alert and a retry.
-//   2. There are no suggestions at all. The nightly run has not written any yet.
+//   2. There are no suggestions at all. The nightly run has not written any yet,
+//      OR the recurring switch is on and nothing is ticked, so nothing can be
+//      suggested: then the strip says that and offers "Pick your recurring items"
+//      (recurring.ts::stockoutEmpty).
 //   3. There are suggestions and none of them is close. That is genuinely good
 //      news and gets a calm sentence, not a hidden component — the finance
 //      precedent: an absent payload and an all-zero one are different claims.
@@ -32,7 +35,9 @@ import AllyviaEmpty from 'ui-component/common/AllyviaEmpty';
 
 import { listReorderSuggestions } from 'api/inventoryReorder.api';
 
-import { presenceOf } from './insights';
+import RecurringCandidatesDialog from './RecurringCandidatesDialog';
+import { CANDIDATES_BANNER, stockoutEmpty } from './recurring';
+import { useRecurringSummary } from './useRecurringSummary';
 import {
   REORDER_INBOX_PATH,
   ReorderInbox,
@@ -141,6 +146,9 @@ export default function StockoutStrip({ locationId = null }: StockoutStripProps)
   const [inbox, setInbox] = useState<ReorderInbox | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The shared read of the recurring switch (off, failed or an older backend all read as "off": today's words).
+  const recurring = useRecurringSummary();
+  const [picking, setPicking] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -153,7 +161,7 @@ export default function StockoutStrip({ locationId = null }: StockoutStripProps)
       setInbox(normalizeReorderResponse(body));
       setError(null);
     } catch {
-      // The payload stays null so `presenceOf` reads 'absent'. A failed check
+      // The payload stays null and `error` is set, so the alert is drawn. A failed check
       // must not be able to render as "nothing is urgent".
       setInbox(null);
       setError('Could not check what is running out.');
@@ -167,19 +175,12 @@ export default function StockoutStrip({ locationId = null }: StockoutStripProps)
   }, [load]);
 
   const rows = inbox?.items ?? [];
-  const presence = presenceOf(inbox, rows);
   const urgent = urgentStockouts(rows);
   const shown = urgent.slice(0, MAX_ROWS);
 
-  const emptyTitle = presence === 'empty' ? 'No reorder suggestions yet' : 'Nothing is running out soon';
-  // Says what was actually checked, not more: "none is close" rather than "all of
-  // them have time left", because a row with no lead time recorded is excluded
-  // too and has no restock time to have left.
-  const emptyDescription =
-    presence === 'empty'
-      ? 'The nightly run writes these. You can also regenerate them on demand from the reorder inbox.'
-      : `None of the ${rows.length} live ${rows.length === 1 ? 'suggestion is' : 'suggestions are'} inside twice its restock time. ` +
-        'Items that are not selling are not counted here — they never run out.';
+  // Which of the empty sentences is true is recurring.ts's call. A failed check ('absent') never reaches it: the
+  // alert below is drawn instead.
+  const empty = stockoutEmpty(rows.length, recurring.data ?? null);
 
   return (
     <MainCard
@@ -221,8 +222,14 @@ export default function StockoutStrip({ locationId = null }: StockoutStripProps)
             isEmpty={shown.length === 0}
             type="list"
             skeletonType="text"
-            title={emptyTitle}
-            description={emptyDescription}
+            title={empty.title}
+            description={empty.description}
+            showAction={empty.pick}
+            action={
+              <Button size="small" variant="outlined" onClick={() => setPicking(true)}>
+                {CANDIDATES_BANNER}
+              </Button>
+            }
             showIcon={false}
             height="auto"
             sx={{ p: 2 }}
@@ -243,6 +250,12 @@ export default function StockoutStrip({ locationId = null }: StockoutStripProps)
           </Typography>
         )}
       </Stack>
+      <RecurringCandidatesDialog
+        open={picking}
+        candidates={recurring.data?.candidates ?? []}
+        onClose={() => setPicking(false)}
+        onSaved={load}
+      />
     </MainCard>
   );
 }

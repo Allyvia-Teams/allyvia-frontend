@@ -51,11 +51,18 @@ vi.mock('./CountsTab', () => ({ default: () => <div data-tab="counts" /> }));
 vi.mock('./ReportsTab', () => ({ default: () => <div data-tab="reports" /> }));
 vi.mock('views/inventory/NewStyleDialog', () => ({ default: () => null }));
 
+import { askQuestionsQueryKey } from '../useAskQuestions';
+import { RECURRING_QUERY_KEY } from '../useRecurringSummary';
 import InventoryWorkspace from './InventoryWorkspace';
 
-const render = (url: string) => {
+/** `recurring`: the switch, as GET inventory/recurring/ answers. `questions`: the ask styles waiting. */
+const render = (url: string, seed: { recurring?: boolean; questions?: number } = {}) => {
   const client = new QueryClient();
   client.setQueryData(['inventory-workspace', 'po-attention'], orders);
+  if (seed.recurring !== undefined) {
+    client.setQueryData(RECURRING_QUERY_KEY, { enabled: seed.recurring, styles: 0, items: 0, candidates: [] });
+  }
+  if (seed.questions !== undefined) client.setQueryData(askQuestionsQueryKey(null), seed.questions);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[url]}>
@@ -87,6 +94,25 @@ describe('InventoryWorkspace', () => {
     expect(today).toContain('aria-current="page"');
     expect(text(today)).toBe('Today3');
     expect(pill(html, 'Buying')).not.toContain('aria-current');
+  });
+
+  it('with the recurring switch on, the questions waiting count as things to do', () => {
+    const html = render('/inventory', { recurring: true, questions: 10 });
+    expect(text(pill(html, 'Today'))).toBe('Today13');
+    expect(text(html)).toContain('13 things to do');
+  });
+
+  it('with the switch off the count is the cards alone, whatever the ask list holds', () => {
+    for (const seed of [{ recurring: false, questions: 10 }, { questions: 10 }, {}]) {
+      const html = render('/inventory', seed);
+      expect(text(pill(html, 'Today'))).toBe('Today3');
+      expect(text(html)).toContain('3 things to do');
+    }
+  });
+
+  it('a member is not asked, so their count is the cards alone', () => {
+    role.type = 'member';
+    expect(text(pill(render('/inventory', { recurring: true, questions: 10 }), 'Today'))).toBe('Today3');
   });
 
   it('?tab=buying&view=suppliers renders Buying, and the pill reads Buying 2', () => {

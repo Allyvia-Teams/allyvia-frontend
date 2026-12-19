@@ -146,6 +146,50 @@ export const recurringLine = (summary: { enabled: boolean; styles: number; items
   return `Only recurring items get reorder suggestions. ${n === 1 ? '1 is marked recurring.' : `${n} are marked recurring.`}`;
 };
 
+/** The switch is on and nothing is ticked yet: nothing can be suggested until she picks her recurring items. */
+export const nothingTickedYet = (summary: { enabled: boolean; styles: number; items: number } | null | undefined): boolean =>
+  !!summary && summary.enabled && whole(summary.styles) + whole(summary.items) === 0;
+
+export interface StockoutEmpty {
+  title: string;
+  description: string;
+  /** Offer "Pick your recurring items" (only when the server has rows to pick from). */
+  pick: boolean;
+}
+
+/**
+ * The "Running out soon" strip when it has no row to show.
+ *
+ * `live` is how many live suggestions came back. None at all used to mean one thing, "the nightly run has not
+ * written any yet". With the recurring switch on and nothing ticked that is wrong: nothing is suggested because
+ * nothing is ticked, so the strip says that in the reorder list's own words and offers the review list.
+ */
+export const stockoutEmpty = (live: number, summary: RecurringSummary | null | undefined): StockoutEmpty => {
+  if (live > 0) {
+    return {
+      title: 'Nothing is running out soon',
+      // Says what was actually checked, not more: "none is close" rather than "all of them have time left", because a
+      // row with no lead time recorded is excluded too and has no restock time to have left.
+      description:
+        `None of the ${live} live ${live === 1 ? 'suggestion is' : 'suggestions are'} inside twice its restock time. ` +
+        'Items that are not selling are not counted here — they never run out.',
+      pick: false
+    };
+  }
+  if (nothingTickedYet(summary)) {
+    return {
+      title: 'No recurring items yet',
+      description: recurringLine(summary) as string,
+      pick: (summary?.candidates.length ?? 0) > 0
+    };
+  }
+  return {
+    title: 'No reorder suggestions yet',
+    description: 'The nightly run writes these. You can also regenerate them on demand from the reorder inbox.',
+    pick: false
+  };
+};
+
 /**
  * The reorder list's recurring line. The list's own `held_summary.recurring` is read first (it came with the rows on
  * screen); the shared summary stands in until the list has loaded.

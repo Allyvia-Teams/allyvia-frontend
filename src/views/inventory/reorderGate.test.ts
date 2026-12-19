@@ -120,7 +120,9 @@ const ASK_BODY = {
       style_code: null,
       location_id: STORE,
       location_name: 'Main',
-      sentence: 'x',
+      // What the server sends for this row. (This was a junk 'x' while the sentence was not read.)
+      sentence:
+        'Sold in 1 of the last 12 months and received here once, so nothing yet says it comes back. The cost is missing, so it is judged on sales instead of margin.',
       evidence: evidence({ cost: null, margin: null, sales_value: '90.00' }),
       can_answer: false,
       variants: [{ suggestion_id: 's-c', inventory_item_id: 77, sku: 'CAN', size: '', color: '', on_hand: 0, suggested_qty: 6 }]

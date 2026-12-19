@@ -14,14 +14,17 @@
 //      Under Order now, two or more rows sharing a supplier get one line that
 //      drafts them as one purchase order;
 //   3. every reorder suggestion, collapsed: the Reorder Inbox mounted as-is
-//      (`embedded`), the front door above being the ranked queue.
+//      (`embedded`), the front door above being the ranked queue. While the
+//      recurring switch is on, the "Bring it back?" questions inside it are
+//      counted in its title, and with questions and no suggestions it opens by
+//      itself and the empty queue points down to it (reorderGate.ts).
 //
 // The rows are read through the sector query the workspace shell already
 // holds (one request for the pill count and the queue), never through
 // adapter.getInsights, so VITE_INSIGHTS_REDESIGN gates the /insights page only.
 // Details and dismissals go to the live agent endpoints for the same reason.
 
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSnackbar } from 'notistack';
@@ -55,6 +58,8 @@ import { canOpenPlan, INSIGHTS_TO_PLAN } from '../flowLinks';
 import { onOrderQuery, purchaseOrderListQuery } from '../purchasing';
 import { normalizeReorderResponse, REORDER_FOCUS_PARAM, reorderListQuery, type ReorderSuggestion } from '../reorder';
 import ReorderInbox from '../ReorderInbox';
+import { inboxOpensForQuestions, inboxSectionTitle, TODAY_QUESTIONS_LINK, todayEmptyLine } from '../reorderGate';
+import { ASK_QUESTIONS_QUERY_KEY, useAskQuestions } from '../useAskQuestions';
 import { useRecurringEnabled } from '../useRecurringSummary';
 import { inventoryHref, PO_ATTENTION_QUERY_KEY } from '../tabs';
 import {
@@ -156,7 +161,11 @@ export default function TodayTab() {
     const row = rowsRef.current.find((r) => r.id === recId);
     return row ? primaryActionFor(row, inboxRef.current) : { kind: 'default' as const };
   };
-  const refreshInbox = () => queryClient.invalidateQueries({ queryKey: TODAY_INBOX_QUERY_KEY });
+  // An answer, a dismissal or a regenerate moves the list and the questions waiting under it.
+  const refreshInbox = () => {
+    void queryClient.invalidateQueries({ queryKey: ASK_QUESTIONS_QUERY_KEY });
+    return queryClient.invalidateQueries({ queryKey: TODAY_INBOX_QUERY_KEY });
+  };
   const draftDeps: DraftDeps = {
     create: async (payload) => {
       try {
@@ -227,6 +236,10 @@ export default function TodayTab() {
   // Nothing is sorted until the inbox is here; a failed read sorts nothing and says nothing.
   const sortingSuffix = inboxItems === null && !inboxFailed ? ' · sorting…' : '';
   const inboxCount = inboxItems ? inboxItems.length : null;
+  // The questions waiting in the inbox section (null with the recurring switch off: nothing below changes).
+  const questions = useAskQuestions(locationId);
+  const inboxSection = useRef<HTMLDivElement | null>(null);
+  const goToQuestions = useCallback(() => inboxSection.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), []);
 
   let queue: React.ReactNode;
   if (cards.load.status === 'loading') {
@@ -249,7 +262,15 @@ export default function TodayTab() {
   } else if (visible.length === 0) {
     queue = (
       <Typography color="text.secondary" sx={{ py: 4, textAlign: 'center' }} data-today-empty>
-        No inventory recommendations right now.
+        {todayEmptyLine(questions)}
+        {questions !== null && questions > 0 && (
+          <>
+            {' '}
+            <Link component="button" type="button" underline="hover" onClick={goToQuestions} sx={{ font: 'inherit', fontWeight: 500 }}>
+              {TODAY_QUESTIONS_LINK}
+            </Link>
+          </>
+        )}
       </Typography>
     );
   } else {
@@ -347,13 +368,15 @@ export default function TodayTab() {
         returnFocus={() => undefined}
       />
 
-      <CollapsibleSection
-        name="inventory-today-inbox"
-        title={inboxCount === null ? 'All reorder suggestions' : `All reorder suggestions (${inboxCount})`}
-        defaultOpen={openInbox}
-      >
-        <ReorderInbox embedded onChanged={refreshInbox} />
-      </CollapsibleSection>
+      <Box ref={inboxSection}>
+        <CollapsibleSection
+          name="inventory-today-inbox"
+          title={inboxSectionTitle(inboxCount, questions)}
+          defaultOpen={openInbox || inboxOpensForQuestions(inboxCount, questions)}
+        >
+          <ReorderInbox embedded onChanged={refreshInbox} />
+        </CollapsibleSection>
+      </Box>
 
       <Stack direction="row" spacing={3} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'baseline', pb: 2 }}>
         <Typography component="div" variant="body2" color="text.secondary">
