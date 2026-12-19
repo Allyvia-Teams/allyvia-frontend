@@ -2,7 +2,8 @@
 //
 // The one Inventory page at /inventory. Its state is the URL (tabs.ts): the
 // title row, the five pill tabs and the selected tab's body in a centred
-// column. Today's count is the live inventory recommendations; Buying's is
+// column. Today's count is the live inventory recommendations, plus (while the
+// recurring switch is on) the "Bring it back?" questions waiting; Buying's is
 // orders still waiting on stock. Neither counts while loading or on error.
 
 import { Navigate, useSearchParams } from 'react-router-dom';
@@ -15,6 +16,7 @@ import { useSectorRecommendations } from 'ui-component/agent/useSectorRecommenda
 import { PageHeader } from 'ui-component/frame';
 
 import { purchaseOrderListQuery } from '../purchasing';
+import { thingsToDo } from '../reorderGate';
 import {
   buyingAttentionCount,
   INVENTORY_PATH,
@@ -24,6 +26,7 @@ import {
   tabSubtitle
 } from '../tabs';
 import { todayRefreshedAt } from '../today';
+import { useAskQuestions } from '../useAskQuestions';
 import BuyingTab from './BuyingTab';
 import CountsTab from './CountsTab';
 import ReportsTab from './ReportsTab';
@@ -39,8 +42,11 @@ export default function InventoryWorkspace() {
   const { tab, view, creating } = readWorkspaceParams(searchParams);
 
   const recs = useSectorRecommendations('inventory');
-  const todayCount = recs.isLoading || recs.isError ? null : recs.recommendations.length;
-  const refreshedAt = todayCount === null ? null : todayRefreshedAt(recs.recommendations);
+  const cardCount = recs.isLoading || recs.isError ? null : recs.recommendations.length;
+  // A question waiting for her answer is a thing to do. Null (so nothing added) with the recurring switch off.
+  const questions = useAskQuestions(searchParams.get('location_id'));
+  const todayCount = thingsToDo(cardCount, questions);
+  const refreshedAt = cardCount === null ? null : todayRefreshedAt(recs.recommendations);
 
   const orders = useQuery({
     queryKey: PO_ATTENTION_QUERY_KEY,

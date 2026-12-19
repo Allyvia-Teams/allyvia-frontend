@@ -50,6 +50,8 @@ import type { RecommendationCardsSource } from 'features/insights/useRecommendat
 import { sectorPendingQueryKey } from 'ui-component/agent/useSectorRecommendations';
 
 import { PO_ATTENTION_QUERY_KEY } from '../tabs';
+import { askQuestionsQueryKey } from '../useAskQuestions';
+import { RECURRING_QUERY_KEY } from '../useRecurringSummary';
 import { bundleLine, TODAY_INBOX_QUERY_KEY, TODAY_OVERVIEW_QUERY_KEY, todayOnOrderQueryKey } from '../today';
 import TodayTab from './TodayTab';
 
@@ -123,12 +125,30 @@ const ongoing: AgentOngoingItem = {
   first_surfaced_at: '2026-10-25T06:00:00Z'
 };
 
-type Seed = { inbox?: 'ready' | 'loading' | 'error'; overview?: boolean; onOrder?: boolean | 'error'; orders?: boolean; ongoing?: boolean };
+type Seed = {
+  inbox?: 'ready' | 'loading' | 'error';
+  overview?: boolean;
+  onOrder?: boolean | 'error';
+  orders?: boolean;
+  ongoing?: boolean;
+  /** The inbox list with no live suggestion (a store with nothing ticked). */
+  emptyInbox?: boolean;
+  /** The recurring switch, as GET inventory/recurring/ answers. Left out: the read never came back (reads as off). */
+  recurring?: boolean;
+  /** "Bring it back?" styles waiting, as the shared ask read holds them. */
+  questions?: number;
+};
 
 const render = (url = '/inventory', seed: Seed = {}) => {
   const client = new QueryClient();
   client.setQueryData(sectorPendingQueryKey('inventory'), { recommendations: rows, ongoing: seed.ongoing ? [ongoing] : [], alerts: [] });
-  if (seed.inbox === 'ready' || seed.inbox === undefined) client.setQueryData(TODAY_INBOX_QUERY_KEY, inbox);
+  if (seed.inbox === 'ready' || seed.inbox === undefined) {
+    client.setQueryData(TODAY_INBOX_QUERY_KEY, seed.emptyInbox ? { ...inbox, items: [], totalUnitsSuggested: 0 } : inbox);
+  }
+  if (seed.recurring !== undefined) {
+    client.setQueryData(RECURRING_QUERY_KEY, { enabled: seed.recurring, styles: 0, items: 0, candidates: [] });
+  }
+  if (seed.questions !== undefined) client.setQueryData(askQuestionsQueryKey(null), seed.questions);
   // A read that failed: the cache holds the error (a fetch never runs under SSR).
   const fail = (queryKey: readonly unknown[]) => {
     const query = client.getQueryCache().build(client, { queryKey });
@@ -158,7 +178,12 @@ const text = (html: string): string => stripStyles(html).replace(/<[^>]+>/g, '')
 
 /** The inbox section's aria-expanded, read off the button that carries its title. */
 const sectionExpanded = (html: string): string | null =>
-  stripStyles(html).match(/aria-expanded="(true|false)"[^>]*><h2[^>]*>All reorder suggestions/)?.[1] ?? null;
+  stripStyles(html).match(/aria-expanded="(true|false)"[^>]*><h2[^>]*>(?:All reorder|Reorder) suggestions/)?.[1] ?? null;
+
+/** The cards' controller ready with no card to show. */
+const noCards = () => {
+  hook.state = { ...hook.state, load: { status: 'ready', payload: payloadFromAgent([]) } };
+};
 
 const noop = () => undefined;
 const ready = () => {
@@ -243,6 +268,59 @@ describe('TodayTab', () => {
     expect(html).toContain('data-reorder-inbox="true"');
     expect(html).toContain('data-reorder-inbox-onchanged="function"');
     expect(sectionExpanded(html)).toBe('false');
+  });
+
+  describe('the recurring switch on with questions waiting', () => {
+    it('titles the section with the questions and opens it when there is no suggestion to read first', () => {
+      const html = render('/inventory', { emptyInbox: true, recurring: true, questions: 10 });
+      expect(html).toContain('Reorder suggestions (0), 10 questions');
+      expect(html).not.toContain('All reorder suggestions');
+      expect(sectionExpanded(html)).toBe('true');
+    });
+
+    it('with suggestions too, the title carries both and the section stays closed', () => {
+      const html = render('/inventory', { recurring: true, questions: 10 });
+      expect(html).toContain('Reorder suggestions (2), 10 questions');
+      expect(sectionExpanded(html)).toBe('false');
+    });
+
+    it('with no cards, the empty line says the questions are waiting and points down to them', () => {
+      noCards();
+      const html = render('/inventory', { emptyInbox: true, recurring: true, questions: 10 });
+      const said = text(html);
+      expect(said).toContain(
+        'Nothing to reorder right now, but 10 questions about bringing a style back are waiting for your answer below.'
+      );
+      expect(said).toContain('Go to the questions');
+      expect(said).not.toContain('No inventory recommendations right now.');
+    });
+
+    it('a member is not asked (the ask route is admin only): nothing changes for them', () => {
+      role.type = 'member';
+      noCards();
+      const html = render('/inventory', { emptyInbox: true, recurring: true, questions: 10 });
+      expect(html).toContain('All reorder suggestions (0)');
+      expect(sectionExpanded(html)).toBe('false');
+      expect(text(html)).toContain('No inventory recommendations right now.');
+    });
+
+    it('no question waiting: the old title, closed', () => {
+      const html = render('/inventory', { emptyInbox: true, recurring: true, questions: 0 });
+      expect(html).toContain('All reorder suggestions (0)');
+      expect(sectionExpanded(html)).toBe('false');
+    });
+  });
+
+  describe('the recurring switch off (Foxfire): exactly as before, whatever the ask list holds', () => {
+    it.each([{ recurring: false }, {}])('seed %o', (seed) => {
+      noCards();
+      const html = render('/inventory', { emptyInbox: true, questions: 10, ...seed });
+      expect(html).toContain('All reorder suggestions (0)');
+      expect(html).not.toContain('questions');
+      expect(sectionExpanded(html)).toBe('false');
+      expect(text(html)).toContain('No inventory recommendations right now.');
+      expect(text(html)).not.toContain('Go to the questions');
+    });
   });
 
   it('opens the inbox section when the URL focuses a suggestion', () => {

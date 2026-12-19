@@ -18,6 +18,7 @@
 // plainer sentences that say what the row is ("Sold in 6 of the last 12 months and selling about 2 a week"), so
 // they are composed here from `reasons` and `evidence`. `gate.sentence` is kept as the fallback for a reason key
 // this file does not know, so a new backend reason is never silently dropped.
+// The one exception is the ask row: GET ask/ sends no reasons, so its lead is read from the sentence (`askLead`).
 //
 // AN ANSWER CANNOT BE TAKEN BACK ON THE SERVER.
 // POST ask/answer/ stores the answer on the style and there is no route that clears it. So "undo" is a window
@@ -286,6 +287,7 @@ export const KNOWN_REASONS = [
   'sold_often',
   'one_time',
   'no_history',
+  'not_recurring',
   'below_cost',
   'thin',
   'slow',
@@ -294,6 +296,19 @@ export const KNOWN_REASONS = [
 ] as const;
 
 const param = (reason: GateReason, key: string): unknown => reason.params[key];
+
+/** The recurring switch is on and the style is not ticked, so it is asked about instead of suggested. */
+export const NOT_RECURRING_LEAD = 'Not on your recurring list yet.';
+const COST_MISSING_SENTENCE = 'The cost is missing, so it is judged on sales instead of margin.';
+/** The words that mark the server's "no evidence either way" sentence. */
+const NO_HISTORY_MARK = 'nothing yet says it comes back';
+
+/** "No evidence either way", as the owner reads it. Never said about a style with repeat evidence. */
+const noHistoryLead = (months: number, receipts: number, hidden: boolean): string => {
+  const received = receipts === 0 ? 'never received here' : `received here ${timesWords(receipts)}`;
+  const tail = hidden ? '. Looks like a one-time piece.' : ', so nothing yet says it comes back.';
+  return `${monthsOfTwelve(months)} and ${received}${tail}`;
+};
 
 /** The selling-pace sentence for a row that is worth restocking, with this order's margin (or sales) after it. */
 const worthSentence = (evidence: GateEvidence, paceInLead: boolean): string | null => {
@@ -348,13 +363,12 @@ export const gateSentence = (verdict: GateVerdict | null | undefined): string =>
       case 'one_time':
         out.push('You said this is a one-time piece.');
         break;
-      case 'no_history': {
-        const receipts = toInt(param(reason, 'receipts'));
-        const received = receipts === 0 ? 'never received here' : `received here ${timesWords(receipts)}`;
-        const tail = pile === 'hidden' ? '. Looks like a one-time piece.' : ', so nothing yet says it comes back.';
-        out.push(`${monthsOfTwelve(toInt(param(reason, 'months')))} and ${received}${tail}`);
+      case 'no_history':
+        out.push(noHistoryLead(toInt(param(reason, 'months')), toInt(param(reason, 'receipts')), pile === 'hidden'));
         break;
-      }
+      case 'not_recurring':
+        out.push(NOT_RECURRING_LEAD);
+        break;
       case 'below_cost':
         out.push('Priced at or under its cost, so a restock would lose money.');
         break;
@@ -392,24 +406,63 @@ export const gateSentence = (verdict: GateVerdict | null | undefined): string =>
     const line = worthSentence(evidence, paceInLead);
     if (line) out.push(line);
   }
-  if (has('cost_missing')) out.push('The cost is missing, so it is judged on sales instead of margin.');
+  if (has('cost_missing')) out.push(COST_MISSING_SENTENCE);
 
   const unknown = reasons.some((r) => !(KNOWN_REASONS as readonly string[]).includes(r.key));
   if (unknown && verdict.serverSentence) return verdict.serverSentence;
   return out.join(' ');
 };
 
-/** The ask row's sentence: its evidence read as an `ask` verdict with the server's reasons summarised. */
-export const askSentence = (style: AskStyle): string =>
-  gateSentence({
-    pile: 'ask',
-    reasons: [
-      { key: 'no_history', params: { months: style.evidence.months_sold, receipts: style.evidence.receipt_days } },
-      ...(style.evidence.cost === null ? [{ key: 'cost_missing', params: {} }] : [])
-    ],
-    evidence: style.evidence,
-    serverSentence: style.serverSentence
-  });
+/** The server's sentence cut into its sentences. A full stop inside a number ("$12.50") does not end one. */
+const sentencesOf = (text: string): string[] =>
+  (text.match(/[^.]+(?:\.(?!\s|$)[^.]*)*\./g) ?? []).map((part) => part.trim()).filter(Boolean);
+
+/**
+ * The repeat evidence the backend's defaults ask for (REORDER_GATE_MIN_MONTHS, REORDER_GATE_MIN_RECEIPTS). Only the
+ * fallback below reads them, for a row that came with no sentence.
+ */
+const REPEAT_MONTHS = 4;
+const REPEAT_RECEIPTS = 2;
+
+/** True when the row is asked about because it is not on the recurring list (the recurring switch is on). */
+export const askedAsNotRecurring = (style: Pick<AskStyle, 'serverSentence'>): boolean =>
+  style.serverSentence.startsWith(NOT_RECURRING_LEAD);
+
+/**
+ * Why the row is asked about: the lead of its sentence.
+ *
+ * THE ASK ROUTE SENDS NO REASONS, only `sentence` and `evidence`. So the server's sentence is the one place that
+ * says which reasons the row carries, and it is read for the lead: "Not on your recurring list yet. Sold in 10 of the
+ * last 12 months." This used to be rebuilt from the evidence as if every ask row had no history, which told the
+ * owner that a style sold in 10 of 12 months had "nothing yet" saying it comes back.
+ *
+ * The server's "no evidence" sentence is said in this file's words ("Sold in only one of ...", "Not sold in any
+ * of ..."), and its cost sentence is left for the end. Every other sentence is the server's, unchanged.
+ *
+ * With no sentence (an older backend) the lead comes from the evidence, and "nothing yet says it comes back" is
+ * said only when the evidence agrees.
+ */
+const askLead = (style: AskStyle): string[] => {
+  const { evidence } = style;
+  const said = sentencesOf(style.serverSentence).filter((part) => part !== COST_MISSING_SENTENCE);
+  if (said.length > 0) {
+    return said.map((part) => (part.includes(NO_HISTORY_MARK) ? noHistoryLead(evidence.months_sold, evidence.receipt_days, false) : part));
+  }
+  const months = evidence.months_sold >= REPEAT_MONTHS;
+  const receipts = evidence.receipt_days >= REPEAT_RECEIPTS;
+  if (!months && !receipts) return [noHistoryLead(evidence.months_sold, evidence.receipt_days, false)];
+  return [
+    ...(receipts ? [`Received here on ${plural(evidence.receipt_days, 'separate day', 'separate days')}.`] : []),
+    ...(months || evidence.months_sold > 0 ? [`${monthsOfTwelve(evidence.months_sold)}.`] : [])
+  ];
+};
+
+/** The ask row's sentence: why it is asked about, then what it is selling and what this order would earn. */
+export const askSentence = (style: AskStyle): string => {
+  const worth = worthSentence(style.evidence, false);
+  const costMissing = style.evidence.cost === null || style.serverSentence.includes(COST_MISSING_SENTENCE);
+  return [...askLead(style), ...(worth ? [worth] : []), ...(costMissing ? [COST_MISSING_SENTENCE] : [])].join(' ');
+};
 
 /**
  * The sizes line of an ask row. It does NOT say "sold out" unless it is: the ask pile is a would-be reorder, and
@@ -440,6 +493,53 @@ export const askSizesLine = (variants: AskVariant[]): string => {
 export const ASK_TITLE = 'Bring it back?';
 export const ASK_BLURB =
   'Selling well, but nothing yet says these come back. Answer once per style: Restock puts it on the reorder list, One-time stops asking. Your answer applies at every store.';
+/** The blurb when the rows are asked about because they are not on the recurring list. */
+export const ASK_BLURB_NOT_RECURRING =
+  'Selling well, but not on your recurring list yet. Answer once per style: Restock puts it on the reorder list, One-time stops asking. Your answer applies at every store.';
+
+/** The ask section's blurb. With the recurring switch off no row is "not recurring", so the old words stand. */
+export const askBlurb = (styles: ReadonlyArray<Pick<AskStyle, 'serverSentence'>>): string =>
+  styles.some(askedAsNotRecurring) ? ASK_BLURB_NOT_RECURRING : ASK_BLURB;
+
+// ---------------------------------------------------------------------------
+// Questions as things to do (the Today tab and the workspace header)
+// ---------------------------------------------------------------------------
+//
+// `questions` is the number of ask styles waiting, or null when they are not counted: the recurring switch is off,
+// the reader is not an admin (the ask route is admin only), or the read has not come back. Null changes nothing, so a
+// store with the switch off reads exactly as it did before.
+
+const waiting = (questions: number | null | undefined): number =>
+  typeof questions === 'number' && questions > 0 ? Math.floor(questions) : 0;
+
+/** "1 question" / "10 questions". */
+export const questionsLabel = (questions: number): string => plural(questions, 'question', 'questions');
+
+/** The header's "things to do": the cards, and the questions waiting with them. Null while the cards are unknown. */
+export const thingsToDo = (cards: number | null, questions: number | null | undefined): number | null =>
+  cards === null ? null : cards + waiting(questions);
+
+/** The Today tab's inbox section title: "All reorder suggestions (3)", or "Reorder suggestions (0), 10 questions". */
+export const inboxSectionTitle = (suggestions: number | null, questions: number | null | undefined): string => {
+  const n = waiting(questions);
+  if (n === 0) return suggestions === null ? 'All reorder suggestions' : `All reorder suggestions (${suggestions})`;
+  return `${suggestions === null ? 'Reorder suggestions' : `Reorder suggestions (${suggestions})`}, ${questionsLabel(n)}`;
+};
+
+/** The section opens by itself when questions are waiting and there is no suggestion to read first. */
+export const inboxOpensForQuestions = (suggestions: number | null, questions: number | null | undefined): boolean =>
+  waiting(questions) > 0 && suggestions === 0;
+
+export const TODAY_EMPTY = 'No inventory recommendations right now.';
+export const TODAY_QUESTIONS_LINK = 'Go to the questions';
+
+/** Today's line when there are no cards: the old sentence, or the questions waiting below. */
+export const todayEmptyLine = (questions: number | null | undefined): string => {
+  const n = waiting(questions);
+  if (n === 0) return TODAY_EMPTY;
+  return `Nothing to reorder right now, but ${questionsLabel(n)} about bringing a style back ${n === 1 ? 'is' : 'are'} waiting for your answer below.`;
+};
+
 export const SLOW_TITLE = 'Repeat items that are not earning a restock';
 export const HIDDEN_TITLE = 'Not shown in the reorder list';
 export const HIDDEN_BLURB =

@@ -10,11 +10,11 @@ import { useState } from 'react';
 import { Alert, Avatar, Box, Button, Paper, Stack, Tooltip, Typography } from '@mui/material';
 
 import {
-  ASK_BLURB,
   ASK_PAGE_SIZE,
   ASK_TITLE,
   AskChoice,
   AskStyle,
+  askBlurb,
   askCountLabel,
   askPage,
   askSentence,
@@ -61,7 +61,7 @@ export default function ReorderAskSection({ styles, loading, problem, onAnswer }
             )}
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            {ASK_BLURB}
+            {askBlurb(styles)}
           </Typography>
         </Box>
 
