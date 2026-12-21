@@ -225,11 +225,11 @@ describe('canImport', () => {
 
 describe('importButtonLabel', () => {
   it('counts orders, linked rows and new items for an order file', () => {
-    expect(importButtonLabel(plan())).toBe('Place 3 orders: 0 linked, 1 new item');
+    expect(importButtonLabel(plan())).toBe('Place 3 orders: 0 lines linked, 1 new item');
   });
 
   it('uses the singular for one order', () => {
-    expect(importButtonLabel(plan({ orders: [plan().orders[0]] }))).toBe('Place order: 0 linked, 1 new item');
+    expect(importButtonLabel(plan({ orders: [plan().orders[0]] }))).toBe('Place order: 0 lines linked, 1 new item');
   });
 
   it('counts items for a catalog file', () => {
@@ -468,7 +468,7 @@ describe('rowState', () => {
 
 describe('countRows and describeRowCounts', () => {
   it('counts matched (linked included), suggested, new and skipped rows for the header', () => {
-    expect(countRows(invoice())).toEqual({ matched: 2, suggested: 2, new: 1, skipped: 2, problems: 1 });
+    expect(countRows(invoice())).toEqual({ matched: 2, suggested: 2, new: 1, orderOnly: 0, recorded: 0, skipped: 2, problems: 1 });
     expect(describeRowCounts(invoice())).toBe('2 matched · 2 suggested · 1 new · 2 skipped · 1 needs a look');
   });
 
@@ -520,13 +520,13 @@ describe('on order or already delivered', () => {
   });
 
   it('labels the confirm by what will happen: linked rows and new items', () => {
-    expect(importButtonLabel(invoice())).toBe('Record delivered order: 2 linked, 3 new items');
-    expect(importButtonLabel(invoice({ mode: 'on_order' }))).toBe('Place order: 2 linked, 3 new items');
+    expect(importButtonLabel(invoice())).toBe('Record delivered order: 2 lines linked, 3 new items');
+    expect(importButtonLabel(invoice({ mode: 'on_order' }))).toBe('Place order: 2 lines linked, 3 new items');
   });
 
   it('counts a suggested row nobody accepted as a new item', () => {
     const rows = [row({ status: 'matched', matched_by: 'sku' }), row({ row_number: 3, suggestions: [suggestion()] })];
-    expect(importButtonLabel(invoice({ rows }))).toBe('Record delivered order: 1 linked, 1 new item');
+    expect(importButtonLabel(invoice({ rows }))).toBe('Record delivered order: 1 line linked, 1 new item');
   });
 
   it('does not count rows of an order that will not be written', () => {
@@ -542,7 +542,7 @@ describe('on order or already delivered', () => {
       { vendor_key: 'honey', order_number: 'F-2', po_number: 'INV-2', order_date: null, state: 'locked' as const, purchase_order_id: 'po' }
     ];
     const rows = [row(), row({ row_number: 3, order_number: 'F-2' })];
-    expect(importButtonLabel(invoice({ orders, rows }))).toBe('Record delivered order: 0 linked, 1 new item');
+    expect(importButtonLabel(invoice({ orders, rows }))).toBe('Record delivered order: 0 lines linked, 1 new item');
   });
 
   it('says how many items keep their own cost, in delivered mode only', () => {

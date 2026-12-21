@@ -7,8 +7,13 @@
 // Nothing is written until the one Import button. The server decides what matched
 // and what is new; this dialog only shows it, collects answers (each one a PATCH
 // that returns a fresh plan) and sends the confirm. Words and button rules live in
-// vendorImport.ts; the per-row match cell is VendorImportMatchCell.tsx. A confirm uses one idempotency key per opening of the dialog,
-// so a double click or a second tab cannot create two sets of orders.
+// vendorImport.ts; the per-row match cell is VendorImportMatchCell.tsx and a vendor style's
+// block is VendorImportStyleBlock.tsx. A confirm uses one idempotency key per opening of the
+// dialog, so a double click or a second tab cannot create two sets of orders.
+//
+// A history file is large (about 4,000 rows, a few hundred styles and orders), so rows,
+// style blocks and orders are all paged with "Show more", and the per-order row counts are
+// indexed once per plan rather than filtered per order on every render.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -24,6 +29,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
+  LinearProgress,
   MenuItem,
   Paper,
   Radio,
@@ -48,10 +54,12 @@ import { newIdempotencyKey } from 'utils/idempotency';
 
 import { formatMoney, sortSuppliersByName, supplierListQuery } from './purchasing';
 import VendorImportMatchCell from './VendorImportMatchCell';
+import VendorImportStyleBlock from './VendorImportStyleBlock';
 import {
   COLUMN_FIELD_OPTIONS,
   MODE_OPTIONS,
   acceptAllLabel,
+  bookedAheadReason,
   buildQuestions,
   canImport,
   confidentRows,
@@ -60,22 +68,65 @@ import {
   describeFreight,
   describeImportError,
   describeNoChange,
+  describeOrderDates,
+  describeOrderState,
   describePlanSummary,
   describeRowCounts,
   describeVendorQuestion,
   importButtonLabel,
+  nothingImportedMessage,
+  orderIsWritten,
+  orderMode,
+  previewEntries,
   rowStatusChip,
+  sharedMode,
+  sharedModeDefault,
+  unmatchedOutcome,
   type Question,
   type VendorCommitResult,
   type VendorImport,
   type VendorImportMode,
   type VendorImportPatch,
+  type VendorPlan,
   type VendorPlanRow
 } from './vendorImport';
 
-type Phase = 'reading' | 'ready' | 'importing' | 'done' | 'failed';
+/** `nothing`: the server answered "Nothing was imported" (a second drop with nothing to link). Not a failure. */
+type Phase = 'reading' | 'ready' | 'importing' | 'done' | 'nothing' | 'failed';
 
 const PAGE = 100;
+const ORDER_PAGE = 50;
+/** Plan notes shown before "Show more". A history file can have one per order. */
+const WARNING_LIMIT = 4;
+/** The preview table's columns, for a style block's full-width row. */
+const ROW_COLUMNS = 11;
+
+interface OrderCounts {
+  items: number;
+  linked: number;
+  orderOnly: number;
+  created: number;
+  problems: number;
+}
+
+/** Per-order row counts, in one pass over the rows. */
+const countByOrder = (plan: VendorPlan): Map<string, OrderCounts> => {
+  const counts = new Map<string, OrderCounts>();
+  plan.rows.forEach((row) => {
+    const key = `${row.vendor_key}\u0000${row.order_number}`;
+    const entry = counts.get(key) ?? { items: 0, linked: 0, orderOnly: 0, created: 0, problems: 0 };
+    counts.set(key, entry);
+    entry.items += 1;
+    if (row.status === 'problem') entry.problems += 1;
+    else if (row.status === 'matched') entry.linked += 1;
+    else if (row.status === 'new' && row.include) {
+      const outcome = unmatchedOutcome(row);
+      if (outcome === 'order_only' || outcome === 'recorded') entry.orderOnly += 1;
+      else if (outcome === 'new') entry.created += 1;
+    }
+  });
+  return counts;
+};
 
 interface Props {
   open: boolean;
@@ -104,6 +155,12 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
   const [locations, setLocations] = useState<Location[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [visible, setVisible] = useState(PAGE);
+  const [ordersVisible, setOrdersVisible] = useState(ORDER_PAGE);
+  const [allWarnings, setAllWarnings] = useState(false);
+  const [allResultWarnings, setAllResultWarnings] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Styles turned down per group in this opening. The plan does not echo them, and the answer replaces the list.
+  const [rejectedStyles, setRejectedStyles] = useState<Record<string, string[]>>({});
   const { currentRole } = useSelector((state) => state.auth);
   const companyId = currentRole?.company_id ? String(currentRole.company_id) : null;
 
@@ -126,6 +183,10 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
     setResult(null);
     setAnswers({});
     setVisible(PAGE);
+    setOrdersVisible(ORDER_PAGE);
+    setAllWarnings(false);
+    setNotice(null);
+    setRejectedStyles({});
     createVendorImport(file, { photos, supplierId: supplier?.id ?? null })
       .then((created) => {
         setVi(created);
@@ -150,6 +211,8 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
 
   const supplierNames = useMemo(() => Object.fromEntries(suppliers.map((row) => [row.id, row.name])), [suppliers]);
   const questions = useMemo(() => (vi ? buildQuestions(vi, supplierNames) : []), [vi, supplierNames]);
+  const entries = useMemo(() => (vi ? previewEntries(vi.plan) : []), [vi]);
+  const orderCounts = useMemo(() => (vi ? countByOrder(vi.plan) : new Map<string, OrderCounts>()), [vi]);
 
   const patch = useCallback(
     async (change: VendorImportPatch) => {
@@ -177,6 +240,13 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
       setPhase('done');
       onImported?.(committed);
     } catch (err) {
+      // A second drop with nothing to link: the server's own sentence, shown as a plain message.
+      const nothing = nothingImportedMessage(err);
+      if (nothing) {
+        setNotice(nothing);
+        setPhase('nothing');
+        return;
+      }
       setError(describeImportError(err));
       setPhase('ready');
       // A 409 means the server's plan moved on (answers needed, or another tab got
@@ -314,7 +384,8 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
     );
   };
 
-  const renderRow = (row: VendorPlanRow, delivered: boolean) => {
+  const renderRow = (row: VendorPlanRow, plan: VendorPlan) => {
+    const delivered = (row.mode ?? plan.mode) === 'delivered';
     const chip = rowStatusChip(row);
     const imageUrl = row.fields?.image_url;
     // Delivered: the item keeps its own cost whatever the tick, so only retail can be applied.
@@ -352,8 +423,15 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
             onChange={(flags) => patch({ rows: { [row.row_number]: flags } })}
           />
         </TableCell>
-        <TableCell>{option || ''}</TableCell>
-        <TableCell>{row.sku || ''}</TableCell>
+        <TableCell>
+          {option || ''}
+          {row.source_row ? (
+            <Typography variant="caption" color="text.secondary" display="block">
+              From the pack on row {row.source_row}
+            </Typography>
+          ) : null}
+        </TableCell>
+        <TableCell>{row.sku || row.style_code || ''}</TableCell>
         <TableCell>{row.barcode || ''}</TableCell>
         <TableCell align="right">{row.quantity ?? ''}</TableCell>
         <TableCell align="right">{row.cost ? formatMoney(row.cost) : ''}</TableCell>
@@ -405,8 +483,14 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
     const unused = Object.entries(understanding.columns ?? {}).filter(([, choice]) => choice.field === 'ignore');
     const vendorName = (key: string) => plan.vendors.find((entry) => entry.key === key);
     const noChange = describeNoChange(plan);
-    const shown = plan.rows.slice(0, visible);
-    const delivered = plan.mode === 'delivered';
+    const shown = entries.slice(0, visible);
+    const everyMode = sharedMode(plan);
+    const everyDefault = sharedModeDefault(plan);
+    const orderDates = describeOrderDates(plan);
+    const anyShipped = plan.orders.some((order) => order.shipped_on);
+    const anyDelivered = plan.orders.some((order) => order.delivered_on);
+    // The plan's notes, then the reader's. The server can say one twice (once per sheet read), so each is shown once.
+    const warnings = Array.from(new Set([...(plan.warnings ?? []), ...(understanding.warnings ?? [])]));
     const freight = describeFreight(plan);
     const costsKept = describeCostsKept(plan);
     const acceptAll = acceptAllLabel(plan);
@@ -420,39 +504,59 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
           </Typography>
         )}
         {plan.kind === 'order' && plan.mode && (
-          <RadioGroup
-            value={plan.mode}
-            onChange={(event) => patch({ mode: event.target.value as VendorImportMode })}
-            aria-label="What this order is"
-          >
-            {MODE_OPTIONS.map((option) => (
-              <FormControlLabel
-                key={option.value}
-                value={option.value}
-                disabled={busy}
-                control={<Radio size="small" />}
-                label={
-                  <Stack>
-                    <Typography variant="body2">
-                      {option.label}
-                      {plan.mode_default === option.value ? ' (suggested for this file)' : ''}
-                    </Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {option.help}
-                    </Typography>
-                  </Stack>
-                }
-                sx={{ alignItems: 'flex-start', '& .MuiRadio-root': { pt: 0.25 } }}
-              />
-            ))}
-          </RadioGroup>
+          <Stack spacing={0.5}>
+            {plan.orders.length > 1 && (
+              <Typography variant="body2" color="text.secondary">
+                Set every order in this file to:
+              </Typography>
+            )}
+            <RadioGroup
+              value={everyMode ?? ''}
+              onChange={(event) => patch({ mode: event.target.value as VendorImportMode })}
+              aria-label={plan.orders.length > 1 ? 'What every order in this file is' : 'What this order is'}
+            >
+              {MODE_OPTIONS.map((option) => (
+                <FormControlLabel
+                  key={option.value}
+                  value={option.value}
+                  disabled={busy}
+                  control={<Radio size="small" />}
+                  label={
+                    <Stack>
+                      <Typography variant="body2">
+                        {option.label}
+                        {everyDefault === option.value ? ' (suggested for this file)' : ''}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {option.help}
+                      </Typography>
+                    </Stack>
+                  }
+                  sx={{ alignItems: 'flex-start', '& .MuiRadio-root': { pt: 0.25 } }}
+                />
+              ))}
+            </RadioGroup>
+            {everyMode === null && (
+              <Typography variant="caption" color="text.secondary">
+                The orders in this file differ: {plan.summary.delivered_orders ?? 0} already delivered and{' '}
+                {plan.summary.on_order_orders ?? 0} on order. Each order shows its own below, and you can change it there.
+              </Typography>
+            )}
+          </Stack>
         )}
         {costsKept && <Alert severity="info">{costsKept}</Alert>}
-        {(plan.warnings ?? []).map((warning) => (
+        {(allWarnings ? warnings : warnings.slice(0, WARNING_LIMIT)).map((warning) => (
           <Alert key={warning} severity="info">
             {warning}
           </Alert>
         ))}
+        {warnings.length > WARNING_LIMIT && (
+          <Box>
+            <Button size="small" onClick={() => setAllWarnings((value) => !value)}>
+              {allWarnings ? 'Show fewer notes' : `Show ${warnings.length - WARNING_LIMIT} more notes`}
+            </Button>
+          </Box>
+        )}
         {plan.summary.problems > 0 && (
           <Alert severity="warning">
             {plan.summary.problems === 1
@@ -465,46 +569,109 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
           <Alert severity="info">Our reader could not be reached, so we asked you instead. Check the columns below.</Alert>
         )}
         {noChange && <Alert severity="info">{noChange}</Alert>}
-        {(understanding.warnings ?? []).map((warning) => (
-          <Alert key={warning} severity="info">
-            {warning}
-          </Alert>
-        ))}
 
+        {orderDates && (
+          <Typography variant="body2" color="text.secondary">
+            {orderDates}
+          </Typography>
+        )}
         {plan.orders.length > 0 && (
-          <TableContainer>
-            <Table size="small">
+          <TableContainer sx={{ maxHeight: 420 }}>
+            <Table size="small" stickyHeader>
               <TableHead>
                 <TableRow>
                   <TableCell>Vendor</TableCell>
                   <TableCell>Order</TableCell>
+                  <TableCell>Ordered</TableCell>
+                  {anyShipped && <TableCell>Shipped</TableCell>}
+                  {anyDelivered && <TableCell>Delivered</TableCell>}
+                  {anyDelivered && <TableCell align="right">Days</TableCell>}
+                  <TableCell>Booked ahead</TableCell>
                   <TableCell align="right">Items</TableCell>
-                  <TableCell align="right">New</TableCell>
-                  <TableCell align="right">Matched</TableCell>
+                  <TableCell align="right">Linked</TableCell>
+                  <TableCell align="right">Order only</TableCell>
+                  <TableCell align="right">New items</TableCell>
                   <TableCell align="right">Problems</TableCell>
-                  <TableCell>State</TableCell>
+                  <TableCell>What happens</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
-                {plan.orders.map((order) => {
-                  const rows = plan.rows.filter((row) => row.vendor_key === order.vendor_key && row.order_number === order.order_number);
+                {plan.orders.slice(0, ordersVisible).map((order) => {
+                  const counts = orderCounts.get(`${order.vendor_key}\u0000${order.order_number}`);
                   const vendor = vendorName(order.vendor_key);
+                  const written = orderIsWritten(order);
+                  const mode = orderMode(order, plan);
+                  const reason = bookedAheadReason(order);
                   return (
-                    <TableRow key={`${order.vendor_key}-${order.po_number}`}>
+                    <TableRow key={order.key ?? `${order.vendor_key}-${order.po_number}`}>
                       <TableCell>
                         {vendor?.name ?? order.vendor_key}
                         {vendor?.action === 'create' ? ' (new)' : ''}
                       </TableCell>
-                      <TableCell>{order.po_number}</TableCell>
-                      <TableCell align="right">{rows.length}</TableCell>
-                      <TableCell align="right">{rows.filter((row) => row.status === 'new').length}</TableCell>
-                      <TableCell align="right">{rows.filter((row) => row.status === 'matched').length}</TableCell>
-                      <TableCell align="right">{rows.filter((row) => row.status === 'problem').length}</TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{order.po_number}</TableCell>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{order.order_date ?? ''}</TableCell>
+                      {anyShipped && <TableCell sx={{ whiteSpace: 'nowrap' }}>{order.shipped_on ?? ''}</TableCell>}
+                      {anyDelivered && <TableCell sx={{ whiteSpace: 'nowrap' }}>{order.delivered_on ?? ''}</TableCell>}
+                      {anyDelivered && <TableCell align="right">{order.days_to_deliver ?? ''}</TableCell>}
+                      <TableCell sx={{ minWidth: reason ? 320 : 150 }}>
+                        {written && order.key ? (
+                          <Stack>
+                            <FormControlLabel
+                              control={
+                                <Checkbox
+                                  size="small"
+                                  checked={Boolean(order.booked_ahead)}
+                                  disabled={busy}
+                                  onChange={(event) => patch({ orders: { [order.key as string]: { booked_ahead: event.target.checked } } })}
+                                  inputProps={{ 'aria-label': `${order.po_number} was booked ahead` }}
+                                />
+                              }
+                              label={<Typography variant="caption">Booked ahead</Typography>}
+                            />
+                            {reason && order.booked_ahead && (
+                              <Typography variant="caption" color="text.secondary">
+                                {reason}
+                              </Typography>
+                            )}
+                            {reason && !order.booked_ahead && (
+                              <Typography variant="caption" color="text.secondary">
+                                You unticked this, so it counts toward the delivery time.
+                              </Typography>
+                            )}
+                          </Stack>
+                        ) : order.booked_ahead ? (
+                          <Typography variant="caption">Booked ahead</Typography>
+                        ) : null}
+                      </TableCell>
+                      <TableCell align="right">{counts?.items ?? 0}</TableCell>
+                      <TableCell align="right">{counts?.linked ?? 0}</TableCell>
+                      <TableCell align="right">{counts?.orderOnly ?? 0}</TableCell>
+                      <TableCell align="right">{counts?.created ?? 0}</TableCell>
+                      <TableCell align="right">{counts?.problems ?? 0}</TableCell>
                       <TableCell>
-                        {order.state === 'unchanged' && 'Already imported'}
-                        {order.state === 'locked' && 'Already received, left alone'}
-                        {order.state === 'changed' && (delivered ? 'Will close the open order as delivered' : 'Will update the open order')}
-                        {order.state === 'new' && (delivered ? 'New, recorded as delivered' : 'New order')}
+                        <Stack spacing={0.5}>
+                          <Typography variant="body2">{describeOrderState(order, plan)}</Typography>
+                          {written && order.key && mode && plan.orders.length > 1 && (
+                            <TextField
+                              select
+                              size="small"
+                              value={mode}
+                              disabled={busy}
+                              onChange={(event) =>
+                                patch({ orders: { [order.key as string]: { mode: event.target.value as VendorImportMode } } })
+                              }
+                              inputProps={{ 'aria-label': `What ${order.po_number} is` }}
+                              sx={{ minWidth: 170 }}
+                            >
+                              {MODE_OPTIONS.map((option) => (
+                                <MenuItem key={option.value} value={option.value}>
+                                  {option.label}
+                                  {order.mode_default === option.value ? ' (suggested)' : ''}
+                                </MenuItem>
+                              ))}
+                            </TextField>
+                          )}
+                        </Stack>
                       </TableCell>
                     </TableRow>
                   );
@@ -512,6 +679,13 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
               </TableBody>
             </Table>
           </TableContainer>
+        )}
+        {plan.orders.length > ordersVisible && (
+          <Box>
+            <Button size="small" onClick={() => setOrdersVisible((count) => count + ORDER_PAGE)}>
+              Show more orders ({plan.orders.length - ordersVisible} left)
+            </Button>
+          </Box>
         )}
 
         <Stack direction="row" spacing={2} alignItems="center" justifyContent="space-between">
@@ -539,13 +713,36 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
                 <TableCell>Status</TableCell>
               </TableRow>
             </TableHead>
-            <TableBody>{shown.map((row) => renderRow(row, delivered))}</TableBody>
+            <TableBody>
+              {shown.map((entry) =>
+                entry.kind === 'row' ? (
+                  renderRow(entry.row, plan)
+                ) : (
+                  <VendorImportStyleBlock
+                    key={`style-${entry.block.group.vendor_key}-${entry.block.group.style_key}`}
+                    block={entry.block}
+                    busy={busy}
+                    companyId={companyId}
+                    colSpan={ROW_COLUMNS}
+                    rejected={rejectedStyles[entry.block.group.style_key] ?? []}
+                    onPatch={(rows) => patch({ rows })}
+                    onReject={(productId) =>
+                      setRejectedStyles((earlier) => ({
+                        ...earlier,
+                        [entry.block.group.style_key]: [...(earlier[entry.block.group.style_key] ?? []), productId]
+                      }))
+                    }
+                    renderRow={(row) => renderRow(row, plan)}
+                  />
+                )
+              )}
+            </TableBody>
           </Table>
         </TableContainer>
-        {plan.rows.length > visible && (
+        {entries.length > visible && (
           <Box>
             <Button size="small" onClick={() => setVisible((count) => count + PAGE)}>
-              Show more ({plan.rows.length - visible} left)
+              Show more ({entries.length - visible} left)
             </Button>
           </Box>
         )}
@@ -601,15 +798,25 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
         <Typography>Importing</Typography>
       </Stack>
     );
+  } else if (phase === 'nothing') {
+    body = <Alert severity="info">{notice}</Alert>;
   } else if (phase === 'done' && result) {
+    const resultWarnings = Array.from(new Set(result.warnings ?? []));
     body = (
       <Stack spacing={2}>
         <Alert severity="success">{describeCommitResult(result)}</Alert>
-        {result.warnings.map((warning) => (
+        {(allResultWarnings ? resultWarnings : resultWarnings.slice(0, WARNING_LIMIT)).map((warning) => (
           <Alert key={warning} severity="warning">
             {warning}
           </Alert>
         ))}
+        {resultWarnings.length > WARNING_LIMIT && (
+          <Box>
+            <Button size="small" onClick={() => setAllResultWarnings((value) => !value)}>
+              {allResultWarnings ? 'Show fewer notes' : `Show ${resultWarnings.length - WARNING_LIMIT} more notes`}
+            </Button>
+          </Box>
+        )}
       </Stack>
     );
   } else if (vi) {
@@ -620,6 +827,8 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
             {error}
           </Alert>
         )}
+        {/* A re-plan of a large file takes a moment. The preview stays readable and scrollable while it runs. */}
+        <LinearProgress sx={{ visibility: busy ? 'visible' : 'hidden' }} aria-hidden={!busy} />
         {questions.length > 0 ? (
           <>
             <Typography variant="body2" color="text.secondary">
@@ -646,9 +855,9 @@ export default function VendorImportDialog({ open, file, photos = null, supplier
       </DialogTitle>
       <DialogContent>{body}</DialogContent>
       <DialogActions>
-        {phase === 'done' ? (
+        {phase === 'done' || phase === 'nothing' ? (
           <Button variant="contained" onClick={close}>
-            Done
+            {phase === 'done' ? 'Done' : 'Close'}
           </Button>
         ) : (
           <>

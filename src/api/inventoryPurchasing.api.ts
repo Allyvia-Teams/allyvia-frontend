@@ -48,6 +48,15 @@ export interface Supplier {
    * truth is that nobody asked.
    */
   open_po_count: number | null;
+  /**
+   * Order history H4: the delivery time the reorder engine uses, and where it comes from. `observed_median` is
+   * measured from `lead_time_samples` deliveries; `supplier_stated` is the range set on the vendor; `assumed` means
+   * nobody set one. `lead_time_booked_ahead` orders were left out of the samples. Absent from a backend before H4.
+   */
+  lead_time_days?: number;
+  lead_time_source?: 'observed_median' | 'supplier_stated' | 'assumed';
+  lead_time_samples?: number;
+  lead_time_booked_ahead?: number;
   created_at: string;
 }
 
@@ -118,11 +127,21 @@ export type Money = string | number;
 
 export interface PurchaseOrderLine {
   id: string;
-  inventory_item_id: number;
+  /**
+   * Null on a line kept on the order only (a past vendor order's line with no catalog item). Then `order_only` is
+   * true and `name`, `sku`, `size` and `color` are the vendor's own words, not an item's.
+   */
+  inventory_item_id: number | null;
   sku: string | null;
   name: string;
-  size: string;
-  color: string;
+  size: string | null;
+  color: string | null;
+  /** Absent from a backend before order history H3. */
+  order_only?: boolean;
+  vendor_option?: string;
+  /** The store's style the owner accepted for an order-only line, when she accepted one. */
+  style_id?: string | null;
+  style_name?: string | null;
   qty_ordered: number;
   qty_received: number;
   unit_cost: Money;
@@ -156,6 +175,16 @@ export interface PurchaseOrder {
   total_value: Money;
   notes: string;
   is_editable: boolean;
+  /** Recorded from a vendor file as already delivered: closed, with no stock moved. */
+  recorded_delivered?: boolean;
+  /** Order history H4, all "YYYY-MM-DD" or null. Absent from a backend before H4. */
+  ordered_on?: string | null;
+  shipped_on?: string | null;
+  delivered_on?: string | null;
+  /** Days from `ordered_on` to `delivered_on`. */
+  days_to_deliver?: number | null;
+  /** Placed ahead of season: kept as history, left out of the vendor's delivery time. */
+  booked_ahead?: boolean;
   lines: PurchaseOrderLine[];
 }
 

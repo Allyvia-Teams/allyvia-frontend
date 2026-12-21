@@ -5,20 +5,28 @@
 // (name, SKU, cost, score) with Accept / Not this one, the other suggestions on
 // request, a search for any other item, and Skip. Nothing is linked until the
 // owner presses Accept: each press is a PATCH that returns a fresh plan.
-// Words live in vendorImport.ts.
+// On an order recorded as already delivered the row also says what becomes of it
+// if it is left unmatched (kept on the order only, a new item, or skipped): the
+// server's `outcome`, never a guess from the file type. Words live in vendorImport.ts.
 
 import { useEffect, useRef, useState } from 'react';
-import { Box, Button, Chip, CircularProgress, Link, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, Chip, CircularProgress, Link, MenuItem, Stack, TextField, Typography } from '@mui/material';
 
 import { getInventoryItemsPage, type LegacyInventoryItem } from 'api/inventory.api';
 import { DEFAULT_ITEMS_QUERY } from 'api/inventoryPaging';
 
 import { formatMoney } from './purchasing';
 import {
+  OUTCOME_OPTIONS,
   describeConflict,
   describeSuggestion,
+  outcomeChoices,
+  outcomePatch,
   rejectFlags,
   rowState,
+  unmatchedChoice,
+  unmatchedOutcome,
+  type UnmatchedChoice,
   type VendorPlanRow,
   type VendorRowFlags,
   type VendorSuggestion
@@ -142,6 +150,71 @@ function SuggestionLine({
   );
 }
 
+/**
+ * The three-way choice for rows that matched nothing, with one sentence under it saying what the choice in force
+ * does. `suggested` is the server's default. Used by one row here and by a whole style block.
+ */
+export function OutcomeChoice({
+  choices,
+  value,
+  suggested,
+  busy,
+  label,
+  onChange
+}: {
+  choices: UnmatchedChoice[];
+  value: UnmatchedChoice | null;
+  suggested?: UnmatchedChoice | null;
+  busy: boolean;
+  label: string;
+  onChange: (choice: UnmatchedChoice) => void;
+}) {
+  const options = OUTCOME_OPTIONS.filter((option) => choices.includes(option.value));
+  const help = options.find((option) => option.value === value)?.help;
+  return (
+    <Stack spacing={0.25}>
+      <TextField
+        select
+        size="small"
+        value={value ?? ''}
+        disabled={busy}
+        onChange={(event) => onChange(event.target.value as UnmatchedChoice)}
+        inputProps={{ 'aria-label': label }}
+        sx={{ maxWidth: 280 }}
+      >
+        {options.map((option) => (
+          <MenuItem key={option.value} value={option.value}>
+            {option.label}
+            {suggested === option.value ? ' (suggested)' : ''}
+          </MenuItem>
+        ))}
+      </TextField>
+      {help && (
+        <Typography variant="caption" color="text.secondary">
+          {help}
+        </Typography>
+      )}
+    </Stack>
+  );
+}
+
+const NOTHING_LIKE_IT: Record<ReturnType<typeof unmatchedOutcome>, string> = {
+  new: 'Nothing in your inventory looks like this. It will be added as a new item.',
+  order_only: 'Nothing in your inventory looks like this.',
+  recorded: 'Already on this order with no item. Find your item to link it, or leave it as it is.',
+  unmatched: 'Nothing in your inventory looks like this.'
+};
+
+/** Why a row of a style group has no variant offered: the group's style has none for its size, or another row holds it. */
+const styleNote = (row: VendorPlanRow): string | null => {
+  const note = row.suggested_style;
+  if (!note) return null;
+  if (note.how === 'no_variant') return `${note.name} has no variant for this size.`;
+  if (note.how === 'taken')
+    return `Its variant in ${note.name} is already on ${note.conflict_row ? `row ${note.conflict_row}` : 'another row'}.`;
+  return null;
+};
+
 export default function VendorImportMatchCell({ row, busy, companyId, onChange }: Props) {
   const [showOthers, setShowOthers] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -180,6 +253,10 @@ export default function VendorImportMatchCell({ row, busy, companyId, onChange }
   }
 
   const [top, ...others] = suggestions;
+  const choices = outcomeChoices(row);
+  // Only an order recorded as delivered has a third outcome. A row on an order still coming looks as it always did.
+  const chooses = choices.includes('order_only');
+  const note = top ? null : styleNote(row);
   return (
     <Stack spacing={0.75} sx={{ minWidth: 260 }}>
       {row.link_conflict ? (
@@ -196,7 +273,7 @@ export default function VendorImportMatchCell({ row, busy, companyId, onChange }
         />
       ) : (
         <Typography variant="caption" color="text.secondary">
-          Nothing in your inventory looks like this. It will be added as a new item.
+          {note ?? NOTHING_LIKE_IT[unmatchedOutcome(row)]}
         </Typography>
       )}
       {showOthers &&
@@ -219,11 +296,23 @@ export default function VendorImportMatchCell({ row, busy, companyId, onChange }
         <Link component="button" type="button" variant="caption" onClick={() => setSearching((value) => !value)}>
           {searching ? 'Close search' : 'Find another item'}
         </Link>
-        <Link component="button" type="button" variant="caption" disabled={busy} onClick={() => onChange({ include: false })}>
-          Skip
-        </Link>
+        {!chooses && (
+          <Link component="button" type="button" variant="caption" disabled={busy} onClick={() => onChange({ include: false })}>
+            Skip
+          </Link>
+        )}
       </Stack>
       {searching && <ItemSearch companyId={companyId} busy={busy} onPick={link} />}
+      {chooses && (
+        <OutcomeChoice
+          choices={choices}
+          value={unmatchedChoice(row)}
+          suggested={row.outcome_default}
+          busy={busy}
+          label={`If ${row.title || 'this row'} stays unmatched`}
+          onChange={(choice) => onChange(outcomePatch([row], choice)[row.row_number])}
+        />
+      )}
     </Stack>
   );
 }

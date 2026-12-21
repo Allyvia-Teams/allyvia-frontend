@@ -213,12 +213,21 @@ export const canPoAction = (status: string, action: PoAction): boolean => poActi
 
 export interface PurchaseOrderLine {
   id: string;
-  /** An INTEGER pk, unlike every uuid on the parent object. */
-  inventory_item_id: number;
-  sku: string;
+  /**
+   * An INTEGER pk, unlike every uuid on the parent object. Null on a line kept on the order only (a past vendor
+   * order's line with no catalog item): then `order_only` is true and the name, SKU, size and colour are the vendor's.
+   */
+  inventory_item_id: number | null;
+  sku: string | null;
   name: string;
-  size: string;
-  color: string;
+  size: string | null;
+  color: string | null;
+  /** Absent from a backend before order history H3. */
+  order_only?: boolean;
+  vendor_option?: string;
+  /** The store's style the owner accepted for an order-only line, when she accepted one. */
+  style_id?: string | null;
+  style_name?: string | null;
   qty_ordered: number;
   qty_received: number;
   unit_cost: WireMoney;
@@ -252,8 +261,72 @@ export interface PurchaseOrder {
   total_value: WireMoney;
   notes: string;
   is_editable: boolean;
+  /** Recorded from a vendor file as already delivered: closed, with no stock moved. */
+  recorded_delivered?: boolean;
+  /** Order history H4, all 'YYYY-MM-DD' or null. Absent from a backend before H4. */
+  ordered_on?: string | null;
+  shipped_on?: string | null;
+  delivered_on?: string | null;
+  days_to_deliver?: number | null;
+  /** Placed ahead of season: kept as history, left out of the vendor's delivery time. */
+  booked_ahead?: boolean;
   lines: PurchaseOrderLine[];
 }
+
+type LabelLine = Pick<PurchaseOrderLine, 'sku' | 'name' | 'size' | 'color'> &
+  Partial<Pick<PurchaseOrderLine, 'inventory_item_id' | 'order_only' | 'vendor_option' | 'style_name'>>;
+
+/** A line with no catalog item: kept on the order only. Told by the flag, or by the missing item on an older payload. */
+export const isOrderOnlyLine = (line: Partial<Pick<PurchaseOrderLine, 'inventory_item_id' | 'order_only'>>): boolean =>
+  line.order_only === true || line.inventory_item_id === null;
+
+/**
+ * What a line is called wherever order lines are listed. An item's line reads as it always has: its SKU (else its
+ * name) and its colour and size. A line kept on the order only has no item, so it shows the vendor's own name first,
+ * then the vendor's SKU, colour and size. It is never blank: with nothing at all from the vendor it says so.
+ */
+export const poLineLabel = (line: LabelLine): string => {
+  const axes = [line.color, line.size].filter(Boolean).join(' / ');
+  if (!isOrderOnlyLine(line)) {
+    const base = line.sku || line.name;
+    return axes ? `${base} · ${axes}` : base;
+  }
+  const name = line.name || line.vendor_option || 'Item from the vendor file';
+  return [name, line.sku ? `SKU ${line.sku}` : null, axes || (line.name ? line.vendor_option : null) || null].filter(Boolean).join(' · ');
+};
+
+/** Said under an order-only line: what it is, and the store's style it was accepted for when there is one. */
+export const poLineNote = (line: LabelLine): string | null => {
+  if (!isOrderOnlyLine(line)) return null;
+  return line.style_name ? `Kept on the order only · your style: ${line.style_name}` : 'Kept on the order only';
+};
+
+/** "14 days", for an order that carries both its order date and its delivered date. Null otherwise. */
+export const describeDaysToDeliver = (order: Pick<PurchaseOrder, 'days_to_deliver'>): string | null =>
+  typeof order.days_to_deliver === 'number' ? `${order.days_to_deliver} ${order.days_to_deliver === 1 ? 'day' : 'days'}` : null;
+
+/**
+ * One line under an order's number in the list: "Ordered 2026-08-01 · delivered 2026-08-14 · 13 days · booked ahead".
+ * Only what the order carries is said; null when it carries none of it.
+ */
+export const describeOrderDelivery = (
+  order: Pick<PurchaseOrder, 'ordered_on' | 'shipped_on' | 'delivered_on' | 'days_to_deliver' | 'booked_ahead'>
+): string | null => {
+  const parts: string[] = [];
+  if (order.ordered_on) parts.push(`ordered ${order.ordered_on}`);
+  if (order.shipped_on) parts.push(`shipped ${order.shipped_on}`);
+  if (order.delivered_on) parts.push(`delivered ${order.delivered_on}`);
+  const days = describeDaysToDeliver(order);
+  if (days) parts.push(days);
+  if (order.booked_ahead) parts.push('booked ahead');
+  if (parts.length === 0) return null;
+  const line = parts.join(' · ');
+  return line.charAt(0).toUpperCase() + line.slice(1);
+};
+
+export const BOOKED_AHEAD_LABEL = 'Booked ahead';
+export const BOOKED_AHEAD_HELP =
+  'An order placed ahead of season for a later ship window. It is kept in full as buying history and left out of the delivery time measured for this vendor.';
 
 /**
  * Which of the two cost figures to show, and how to label it.

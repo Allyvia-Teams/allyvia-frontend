@@ -209,3 +209,65 @@ export const leadRangeWords = (supplier: LeadRangeFields): string => {
   if (low === high) return days(high);
   return `${low.toLocaleString('en-US')} to ${days(high)}`;
 };
+
+// ---------------------------------------------------------------------------
+// Delivery time and where it comes from (order history H4)
+// ---------------------------------------------------------------------------
+//
+// R7 above shows the range the owner typed. Since H4 the supplier response also says which delivery time the reorder
+// engine really uses and why: measured from real deliveries, the owner's range, or an assumed figure. This extends
+// `leadRangeWords` with that source rather than replacing it: the range wording is still R7's.
+
+export interface DeliveryTimeFields extends LeadRangeFields {
+  lead_time_days?: number;
+  lead_time_source?: 'observed_median' | 'supplier_stated' | 'assumed' | string;
+  lead_time_samples?: number;
+  lead_time_booked_ahead?: number;
+}
+
+const deliveries = (n: number): string => `${n.toLocaleString('en-US')} ${n === 1 ? 'delivery' : 'deliveries'}`;
+
+const leftOut = (supplier: DeliveryTimeFields): string => {
+  const booked = wholeDays(supplier.lead_time_booked_ahead) ?? 0;
+  return booked > 0 ? ` (${booked.toLocaleString('en-US')} booked ahead left out)` : '';
+};
+
+/**
+ * The vendors table's cell, with the source: `12 days, measured from 9 deliveries (3 booked ahead left out)`,
+ * `5 to 9 days, set by you`, or `14 days, assumed`. "Measured" is said only for a measured median. A backend before
+ * H4 sends no source, and the cell then reads exactly as R7 left it.
+ */
+export const deliveryTimeWords = (supplier: DeliveryTimeFields): string => {
+  const source = supplier.lead_time_source;
+  const used = wholeDays(supplier.lead_time_days);
+  if (source === 'observed_median' && used !== null) {
+    return `${days(used)}, measured from ${deliveries(wholeDays(supplier.lead_time_samples) ?? 0)}${leftOut(supplier)}`;
+  }
+  if (source === 'supplier_stated') return `${leadRangeWords(supplier)}, set by you`;
+  if (source === 'assumed') return `${days(used ?? wholeDays(supplier.default_lead_time_days) ?? 14)}, assumed`;
+  return leadRangeWords(supplier);
+};
+
+/**
+ * One sentence for the vendor form, under the range the owner types: what the reorder engine uses today. Null on a
+ * backend before H4, and for a new vendor.
+ */
+export const deliveryTimeNote = (supplier: DeliveryTimeFields | null | undefined): string | null => {
+  if (!supplier || !supplier.lead_time_source) return null;
+  const used = wholeDays(supplier.lead_time_days);
+  const samples = wholeDays(supplier.lead_time_samples) ?? 0;
+  if (supplier.lead_time_source === 'observed_median' && used !== null) {
+    const hasRange = wholeDays(supplier.lead_time_min_days) !== null || wholeDays(supplier.lead_time_max_days) !== null;
+    const measured = `Reordering uses ${days(used)}, measured from ${deliveries(samples)}${leftOut(supplier)}.`;
+    return hasRange ? `${measured} Your range above is kept as you set it.` : measured;
+  }
+  const soFar =
+    samples > 0
+      ? ` ${deliveries(samples)} measured so far${leftOut(supplier)}.`
+      : leftOut(supplier)
+        ? ` No delivery measured yet${leftOut(supplier)}.`
+        : '';
+  if (supplier.lead_time_source === 'supplier_stated') return `Reordering uses the range you set.${soFar}`;
+  if (supplier.lead_time_source === 'assumed' && used !== null) return `Reordering assumes ${days(used)} until you set a range.${soFar}`;
+  return null;
+};

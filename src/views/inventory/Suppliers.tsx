@@ -85,7 +85,8 @@ import {
   leadRangeDraftFrom,
   leadRangeError,
   leadRangePayload,
-  leadRangeWords,
+  deliveryTimeNote,
+  deliveryTimeWords,
   type ReorderPolicy,
   type VendorRulesDraft
 } from './vendorRules';
@@ -426,7 +427,7 @@ export default function Suppliers() {
                         </Typography>
                       </Stack>
                     </TableCell>
-                    <TableCell align="right">{leadRangeWords(supplier)}</TableCell>
+                    <TableCell align="right">{deliveryTimeWords(supplier)}</TableCell>
                     <TableCell>{supplier.payment_terms || '—'}</TableCell>
                     <TableCell>
                       <Typography variant="caption">{rulesSummary(supplier) || '—'}</Typography>
@@ -573,6 +574,11 @@ export default function Suppliers() {
               <Typography variant="caption" color={leadTimeError ? 'error' : 'text.secondary'} display="block" sx={{ mt: 0.5 }}>
                 {leadTimeError ?? LEAD_RANGE_HELP}
               </Typography>
+              {deliveryTimeNote(editing) && (
+                <Typography variant="caption" color="text.secondary" display="block">
+                  {deliveryTimeNote(editing)}
+                </Typography>
+              )}
             </Grid>
             <Grid size={12}>
               <TextField
