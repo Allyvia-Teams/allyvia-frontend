@@ -36,6 +36,7 @@ import { PurchaseOrder, listPurchaseOrders } from 'api/inventoryPurchasing.api';
 import {
   PO_STATUSES,
   PoStatus,
+  describeOrderDelivery,
   describePurchasingError,
   formatMoney,
   poStatusColor,
@@ -141,6 +142,7 @@ export default function PurchaseOrders() {
               )}
               {orders.map((order) => {
                 const progress = receiptProgress(order.lines);
+                const delivery = describeOrderDelivery(order);
                 return (
                   <TableRow
                     key={order.id}
@@ -150,6 +152,11 @@ export default function PurchaseOrders() {
                   >
                     <TableCell>
                       <Typography variant="body2">{order.po_number}</Typography>
+                      {delivery && (
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          {delivery}
+                        </Typography>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Chip size="small" color={poStatusColor(order.status)} label={poStatusLabel(order.status)} />

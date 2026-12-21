@@ -37,6 +37,7 @@ import {
   Alert,
   Box,
   Button,
+  Checkbox,
   Chip,
   CircularProgress,
   Dialog,
@@ -44,6 +45,7 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
+  FormControlLabel,
   Grid,
   IconButton,
   MenuItem,
@@ -80,6 +82,8 @@ import { Location, listLocations } from 'api/inventoryStock.api';
 import PoLinePicker, { PoLinePickerRow } from './PoLinePicker';
 import { ParsedApiError, isIllegalTransition, mayHavePartiallySaved, parseApiError, rowErrorsByIndex } from './apiErrors';
 import {
+  BOOKED_AHEAD_HELP,
+  BOOKED_AHEAD_LABEL,
   PoDraft,
   PoDraftLine,
   ReceiveDraftRow,
@@ -88,15 +92,19 @@ import {
   buildPoPatchPayload,
   buildReceivePayload,
   canPoAction,
+  describeDaysToDeliver,
   describeLineProgress,
   describePurchasingError,
   formatCost,
   formatMoney,
+  isOrderOnlyLine,
   isUuid,
   lineCostDisplay,
   lineOutstanding,
   poActionsFor,
   poStatusColor,
+  poLineLabel,
+  poLineNote,
   poStatusLabel,
   previewLandedCosts,
   readMoney,
@@ -107,7 +115,7 @@ import {
   supplierListQuery,
   validatePoDraft
 } from './purchasing';
-import { leadRangeWords } from './vendorRules';
+import { deliveryTimeWords } from './vendorRules';
 import { EM_DASH, formatDelta, formatQuantity } from './stockFormat';
 import { inventoryHref } from './tabs';
 import { newIdempotencyKey } from 'utils/idempotency';
@@ -125,11 +133,20 @@ interface EditorDraft extends PoDraft {
 const moneyField = (value: WireMoney, places: 2 | 4 = 2): string =>
   readMoney(value).known ? formatMoney(value, places).replace(/[$,]/g, '') : '';
 
-const lineLabel = (line: Pick<PurchaseOrderLine, 'sku' | 'name' | 'size' | 'color'>): string => {
-  const axes = [line.color, line.size].filter(Boolean).join(' / ');
-  const base = line.sku || line.name;
-  return axes ? `${base} · ${axes}` : base;
-};
+/** A line's name, with "Kept on the order only" under it for a line that has no catalog item. */
+function LineName({ line }: { line: PurchaseOrderLine }) {
+  const note = poLineNote(line);
+  return (
+    <>
+      <Typography variant="body2">{poLineLabel(line)}</Typography>
+      {note && (
+        <Typography variant="caption" color="text.secondary">
+          {note}
+        </Typography>
+      )}
+    </>
+  );
+}
 
 const blankDraft = (): EditorDraft => ({
   supplierId: '',
@@ -155,15 +172,19 @@ const draftFromOrder = (order: PurchaseOrder): EditorDraft => ({
   duty: moneyField(order.duty),
   otherFees: moneyField(order.other_fees),
   notes: order.notes ?? '',
-  lines: order.lines.map((line) => ({
-    // The server's line uuid doubles as the row key while it lasts. Trap 1 is why
-    // that is safe: the ids only churn on a save that actually sent `lines`.
-    key: line.id,
-    inventoryItemId: line.inventory_item_id,
-    qtyOrdered: String(line.qty_ordered),
-    unitCost: moneyField(line.unit_cost, 4),
-    label: lineLabel(line)
-  }))
+  // A line kept on the order only has no item and lives only on an order recorded as delivered, which is never a
+  // draft. It is left out here so the edit grid can never hold a row it could not save.
+  lines: order.lines
+    .filter((line) => !isOrderOnlyLine(line))
+    .map((line) => ({
+      // The server's line uuid doubles as the row key while it lasts. Trap 1 is why
+      // that is safe: the ids only churn on a save that actually sent `lines`.
+      key: line.id,
+      inventoryItemId: line.inventory_item_id,
+      qtyOrdered: String(line.qty_ordered),
+      unitCost: moneyField(line.unit_cost, 4),
+      label: poLineLabel(line)
+    }))
 });
 
 /**
@@ -314,7 +335,7 @@ export function ReceiveDialog({ open, order, onClose, onReceived, onStale }: Rec
                     <TableRow key={line.id} hover>
                       <TableCell>
                         <Stack>
-                          <Typography variant="body2">{lineLabel(line)}</Typography>
+                          <LineName line={line} />
                           <Typography variant="caption" color="text.secondary">
                             {describeLineProgress(line)}
                           </Typography>
@@ -524,6 +545,23 @@ export default function PurchaseOrderEditor() {
     touchLines();
   };
 
+  /**
+   * The booked-ahead tick on an order that is not a draft. The API accepts a PATCH of `booked_ahead` alone on a
+   * closed order, and of nothing else, so this never sends another field with it.
+   */
+  const setBookedAhead = async (value: boolean) => {
+    if (!order) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setOrder(await updatePurchaseOrder(order.id, { booked_ahead: value }));
+    } catch (err) {
+      setError(describePurchasingError(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const save = async () => {
     setTouched(true);
     if (!validation.valid) return;
@@ -706,7 +744,7 @@ export default function PurchaseOrderEditor() {
                   {suppliers.map((supplier) => (
                     <MenuItem key={supplier.id} value={supplier.id}>
                       {supplier.name}
-                      {` · ${leadRangeWords(supplier)}`}
+                      {` · ${deliveryTimeWords(supplier)}`}
                     </MenuItem>
                   ))}
                 </TextField>
@@ -820,6 +858,16 @@ export default function PurchaseOrderEditor() {
                   ['Vendor', order.supplier_name],
                   ['Destination', order.destination_name],
                   ['Expected', order.expected_at ?? EM_DASH],
+                  // Order history H4: the dates a vendor file or the order itself carries. Shown only on a
+                  // backend that sends them, and "Not recorded" rather than a blank when one is missing.
+                  ...('ordered_on' in order
+                    ? [
+                        ['Ordered', order.ordered_on ?? 'Not recorded'],
+                        ['Shipped', order.shipped_on ?? 'Not recorded'],
+                        ['Delivered', order.delivered_on ?? 'Not recorded'],
+                        ['Days to deliver', describeDaysToDeliver(order) ?? 'Not recorded']
+                      ]
+                    : []),
                   ['Submitted', order.submitted_at ? new Date(order.submitted_at).toLocaleString() : EM_DASH],
                   ['Received', order.received_at ? new Date(order.received_at).toLocaleString() : EM_DASH],
                   ['Cancelled', order.cancelled_at ? new Date(order.cancelled_at).toLocaleString() : EM_DASH],
@@ -835,6 +883,31 @@ export default function PurchaseOrderEditor() {
                     <Typography variant="body2">{value}</Typography>
                   </Grid>
                 ))}
+                {'booked_ahead' in order && (
+                  <Grid size={12}>
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          size="small"
+                          checked={Boolean(order.booked_ahead)}
+                          disabled={busy}
+                          onChange={(event) => setBookedAhead(event.target.checked)}
+                        />
+                      }
+                      label={BOOKED_AHEAD_LABEL}
+                    />
+                    <Typography variant="caption" color="text.secondary" display="block">
+                      {BOOKED_AHEAD_HELP}
+                    </Typography>
+                  </Grid>
+                )}
+                {order.recorded_delivered && (
+                  <Grid size={12}>
+                    <Alert severity="info">
+                      Recorded from a vendor file as already delivered. No stock was moved and nothing is on order.
+                    </Alert>
+                  </Grid>
+                )}
                 {order.notes && (
                   <Grid size={12}>
                     <Typography variant="caption" color="text.secondary">
@@ -970,7 +1043,7 @@ export default function PurchaseOrderEditor() {
                       <TableRow key={line.id} hover>
                         <TableCell>
                           <Stack>
-                            <Typography variant="body2">{lineLabel(line)}</Typography>
+                            <LineName line={line} />
                             <Typography variant="caption" color="text.secondary">
                               {describeLineProgress(line)}
                             </Typography>
@@ -1052,7 +1125,7 @@ export default function PurchaseOrderEditor() {
                     const line = order.lines.find((entry) => entry.id === movement.line_id);
                     return (
                       <TableRow key={movement.line_id}>
-                        <TableCell>{line ? lineLabel(line) : movement.line_id}</TableCell>
+                        <TableCell>{line ? poLineLabel(line) : movement.line_id}</TableCell>
                         <TableCell align="right">{formatDelta(movement.delta)}</TableCell>
                         <TableCell align="right">{formatQuantity(movement.quantity_after)}</TableCell>
                         <TableCell align="right">{formatCost(movement.unit_cost)}</TableCell>

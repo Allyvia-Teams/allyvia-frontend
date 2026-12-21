@@ -83,4 +83,44 @@ describe('VendorImportMatchCell', () => {
   it('says when the owner linked an item another row holds', () => {
     expect(render(row({ link_conflict: 7 }))).toContain('That item is already on row 7 of this file.');
   });
+
+  // Order history H5: what an unmatched row becomes is the server's outcome.
+  it('offers the three-way choice on a delivered order, and says the row is kept on the order only', () => {
+    const html = render(row({ mode: 'delivered', outcome: 'order_only', outcome_default: 'order_only' }));
+    expect(html).toContain('Kept on the order only: the order&#x27;s history and cost are recorded, and nothing is added to your catalog.');
+    expect(html).not.toContain('It will be added as a new item.');
+    // Skip is one of the three choices there, so the separate link is gone.
+    expect(html).not.toContain('>Skip</button>');
+  });
+
+  it('says a new item has no stock when that is the outcome on a delivered order (an invoice PDF)', () => {
+    const html = render(row({ mode: 'delivered', outcome: 'new', outcome_default: 'new' }));
+    expect(html).toContain('It will be added as a new item.');
+    expect(html).toContain('Adds a new item to your catalog with no stock.');
+  });
+
+  it('never offers order only on an order still coming', () => {
+    const html = render(row({ mode: 'on_order', outcome: 'new', outcome_default: 'new' }));
+    expect(html).not.toContain('Kept on the order only');
+    expect(html).toContain('>Skip</button>');
+  });
+
+  it('says a size its style has no variant for, and offers it no other item', () => {
+    const html = render(
+      row({
+        mode: 'delivered',
+        outcome: 'order_only',
+        suggested_style: { product_id: 'p1', name: 'Linen Wrap Dress', how: 'no_variant', conflict_row: null }
+      })
+    );
+    expect(html).toContain('Linen Wrap Dress has no variant for this size.');
+    expect(html).not.toContain('>Accept</button>');
+  });
+
+  it('a line already on a recorded order can be linked but has no outcome to choose', () => {
+    const html = render(row({ mode: 'delivered', outcome: 'order_only', on_order_line: true }));
+    expect(html).toContain('Already on this order with no item.');
+    expect(html).toContain('Find another item');
+    expect(html).not.toContain('Keep on the order only');
+  });
 });
