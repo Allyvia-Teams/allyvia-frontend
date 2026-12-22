@@ -762,9 +762,7 @@ const BOOKED_AHEAD_KEPT = 'It is kept as history and left out of the delivery ti
  * Why the app ticked "booked ahead" for an order, or null when it did not. The server decides, from the days between
  * the order and its delivery only (a ship date does not enter into it); this puts the order's own number into the sentence.
  */
-export const bookedAheadReason = (
-  order: Pick<VendorPlanOrder, 'booked_ahead_suggested' | 'days_to_deliver'>
-): string | null => {
+export const bookedAheadReason = (order: Pick<VendorPlanOrder, 'booked_ahead_suggested' | 'days_to_deliver'>): string | null => {
   if (!order.booked_ahead_suggested) return null;
   if (typeof order.days_to_deliver === 'number') {
     return `${plural(order.days_to_deliver, 'day', 'days')} from order to delivery, so this looks like an order booked ahead. ${BOOKED_AHEAD_KEPT}`;
