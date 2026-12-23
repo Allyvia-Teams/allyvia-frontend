@@ -756,27 +756,14 @@ export const describeOrderState = (order: VendorPlanOrder, plan: Pick<VendorPlan
   }
 };
 
-const daysBetween = (from: string | null | undefined, to: string | null | undefined): number | null => {
-  if (!from || !to) return null;
-  const start = Date.parse(`${from}T00:00:00Z`);
-  const end = Date.parse(`${to}T00:00:00Z`);
-  return Number.isFinite(start) && Number.isFinite(end) ? Math.round((end - start) / 86_400_000) : null;
-};
-
 const BOOKED_AHEAD_KEPT = 'It is kept as history and left out of the delivery time.';
 
 /**
- * Why the app ticked "booked ahead" for an order, or null when it did not. The server decides (the ship wait when the
- * file has a ship date, else the days to deliver); this only puts the order's own dates into the sentence.
+ * Why the app ticked "booked ahead" for an order, or null when it did not. The server decides, from the days between
+ * the order and its delivery only (a ship date does not enter into it); this puts the order's own number into the sentence.
  */
-export const bookedAheadReason = (
-  order: Pick<VendorPlanOrder, 'booked_ahead_suggested' | 'days_to_deliver' | 'order_date' | 'shipped_on'>
-): string | null => {
+export const bookedAheadReason = (order: Pick<VendorPlanOrder, 'booked_ahead_suggested' | 'days_to_deliver'>): string | null => {
   if (!order.booked_ahead_suggested) return null;
-  const shipWait = daysBetween(order.order_date, order.shipped_on);
-  if (shipWait !== null) {
-    return `It shipped ${plural(shipWait, 'day', 'days')} after it was ordered, so this looks like an order booked ahead. ${BOOKED_AHEAD_KEPT}`;
-  }
   if (typeof order.days_to_deliver === 'number') {
     return `${plural(order.days_to_deliver, 'day', 'days')} from order to delivery, so this looks like an order booked ahead. ${BOOKED_AHEAD_KEPT}`;
   }

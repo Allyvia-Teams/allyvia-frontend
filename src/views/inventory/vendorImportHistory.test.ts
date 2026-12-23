@@ -420,10 +420,10 @@ describe('delivery dates and booked ahead', () => {
     );
   });
 
-  it('gives the ship wait when the file has a ship date (the rule the server used)', () => {
+  it('gives the days to deliver when the file has a ship date too (the server no longer judges the ship wait)', () => {
     const shippedLate = order({ shipped_on: '2026-08-21', delivered_on: '2026-08-25', days_to_deliver: 24, booked_ahead_suggested: true });
     expect(bookedAheadReason(shippedLate)).toBe(
-      'It shipped 20 days after it was ordered, so this looks like an order booked ahead. It is kept as history and left out of the delivery time.'
+      '24 days from order to delivery, so this looks like an order booked ahead. It is kept as history and left out of the delivery time.'
     );
   });
 
