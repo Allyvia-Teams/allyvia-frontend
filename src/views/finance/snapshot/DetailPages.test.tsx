@@ -29,6 +29,7 @@ import qbSales from './fixtures/quickbooks-sales.json';
 import twoSales from './fixtures/two-currency-sales.json';
 import qbProfit from './fixtures/quickbooks-profit.json';
 import gapProfit from './fixtures/quickbooks-gap-profit.json';
+import rentProfit from './fixtures/rent-profit.json';
 import qbExpenses from './fixtures/quickbooks-expenses.json';
 import bankExpenses from './fixtures/bank-expenses.json';
 import qbCash from './fixtures/quickbooks-cash.json';
@@ -208,6 +209,50 @@ describe('Profit', () => {
       '-$5,415.05'
     ])
       expect(visible).toContain(s);
+  });
+});
+
+describe('Profit: other income', () => {
+  const rent = rentProfit as unknown as FinanceProfit;
+  const profitPage = (p: unknown, locationId?: string) =>
+    text(html(<ProfitBody profit={loaded(p)} range={RANGE} locationId={locationId} />));
+  it('a rent business reads Other income between Operating expenses and Net profit', () => {
+    const visible = profitPage(rent);
+    expect(visible).toMatch(/Operating expenses \$8,269\.00 Other income \$3,325\.00 Net profit \$3,721\.05/);
+    clean(visible);
+  });
+  it('a rent business gets "Other income by account": account, invoice count, amount', () => {
+    expect(profitPage(rent)).toMatch(/Other income by account Rent Income · 3 invoices \$3,325\.00/);
+    const one = structuredClone(rent);
+    one.currencies[0].other_income_by_account = [{ account: 'Interest Income', invoice_count: 1, amount: '12.40' }];
+    expect(profitPage(one)).toMatch(/Other income by account Interest Income · 1 invoice \$12\.40/);
+  });
+  it('says other income is part of net profit only when there is some', () => {
+    expect(profitPage(rent)).toContain('Net profit is gross profit minus operating expenses, plus other income.');
+    expect(profitPage(qbProfit)).toContain('Net profit is gross profit minus operating expenses. Expenses are billed');
+  });
+  it('a business with none sees no Other income anywhere', () => {
+    const visible = profitPage(qbProfit);
+    expect(visible).not.toMatch(/other income/i);
+    expect(visible).toMatch(/Operating expenses \$8,269\.00 Net profit \$396\.05/);
+  });
+  it('an older backend that sends neither field renders as a business with none', () => {
+    const old = structuredClone(qbProfit) as unknown as FinanceProfit;
+    old.currencies[0].lines = old.currencies[0].lines.filter((l) => l.key !== 'other_income');
+    delete old.currencies[0].other_income_by_account;
+    const visible = profitPage(old);
+    expect(visible).not.toMatch(/other income/i);
+    expect(visible).toMatch(/Operating expenses \$8,269\.00 Net profit \$396\.05/);
+    clean(visible);
+  });
+  it('a store view shows no Other income', () => {
+    const store = structuredClone(qbProfit) as unknown as FinanceProfit;
+    const reason = 'Expenses are tracked for the whole business, not per store';
+    for (const key of ['operating_expenses', 'net_profit', 'inventory_bought', 'equipment'])
+      Object.assign(store.currencies[0].lines.find((l) => l.key === key)!, { value: null, status: 'unavailable', reason });
+    const visible = profitPage(store, 'loc-1');
+    expect(visible).not.toMatch(/other income/i);
+    expect(visible).toMatch(/Net profit Not available/);
   });
 });
 

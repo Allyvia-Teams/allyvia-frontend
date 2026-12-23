@@ -52,6 +52,11 @@
         "status": "unavailable",
         "reason": "Connect a bank to see expenses"
       },
+      "other_income": {
+        "value": "0.00",
+        "status": "exact",
+        "reason": ""
+      },
       "net_profit": {
         "value": null,
         "status": "unavailable",

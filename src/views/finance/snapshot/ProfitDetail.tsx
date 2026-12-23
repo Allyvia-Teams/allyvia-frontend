@@ -25,6 +25,9 @@ const BASIS: Record<string, string> = {
   paid: 'Expenses are paid, from your bank.'
 };
 
+const FORMULA = 'Net profit is gross profit minus operating expenses.';
+const FORMULA_WITH_OTHER_INCOME = 'Net profit is gross profit minus operating expenses, plus other income.';
+
 export interface ProfitBodyProps {
   profit: Loadable<FinanceProfit>;
   range: Range;
@@ -36,10 +39,12 @@ export function ProfitBody({ profit, range, locationId, controls }: ProfitBodyPr
   const p = profit.data;
   const blocks = p?.currencies ?? [];
   const gap = p ? gapView(p) : null;
+  const views = blocks.map((block) => profitView(block, { source: p?.expense_source, locationId }, range));
+  const formula = views.some((v) => v.statement.some((l) => l.key === 'other_income')) ? FORMULA_WITH_OTHER_INCOME : FORMULA;
   return (
     <DetailFrame
       title="Profit"
-      subtitle={p?.expense_basis ? `Net profit is gross profit minus operating expenses. ${BASIS[p.expense_basis] ?? ''}` : undefined}
+      subtitle={p?.expense_basis ? `${formula} ${BASIS[p.expense_basis] ?? ''}` : undefined}
       range={range}
       locationId={locationId}
       controls={controls}
@@ -56,8 +61,8 @@ export function ProfitBody({ profit, range, locationId, controls }: ProfitBodyPr
         <Retry message="Couldn't load your profit and loss." onRetry={profit.refetch} />
       ) : (
         <>
-          {blocks.map((block) => {
-            const v = profitView(block, { source: p.expense_source, locationId }, range);
+          {blocks.map((block, i) => {
+            const v = views[i];
             return (
               <CurrencyGroup key={block.currency} heading={currencyHeading(blocks.length, block.currency)}>
                 <Panel title="Profit and loss">
@@ -72,6 +77,11 @@ export function ProfitBody({ profit, range, locationId, controls }: ProfitBodyPr
                         </Typography>
                       ))}
                     </Box>
+                  </Panel>
+                ) : null}
+                {v.otherIncome.length ? (
+                  <Panel title="Other income by account">
+                    <AmountRows rows={v.otherIncome} />
                   </Panel>
                 ) : null}
                 <Box sx={{ ...cardsGrid, mb: 0 }}>
