@@ -29,6 +29,7 @@ import twoSales from './fixtures/two-currency-sales.json';
 import qbProfit from './fixtures/quickbooks-profit.json';
 import bankProfit from './fixtures/bank-profit.json';
 import gapProfit from './fixtures/quickbooks-gap-profit.json';
+import rentProfit from './fixtures/rent-profit.json';
 import qbExpenses from './fixtures/quickbooks-expenses.json';
 import bankExpenses from './fixtures/bank-expenses.json';
 import qbCash from './fixtures/quickbooks-cash.json';
@@ -112,6 +113,7 @@ const profitVariants = (): Record<string, { data: FinanceProfit; locationId?: st
   store.quickbooks_gap_status = 'not_applicable';
   return {
     quickbooks: { data: clone(qbProfit) },
+    rent: { data: clone(rentProfit) },
     bank: { data: clone(bankProfit) },
     estimated: { data: est },
     partial: { data: partial },
@@ -135,6 +137,10 @@ describe.each(Object.entries(profitVariants()))('Profit page: %s', (_name, { dat
   });
   it('back link carries the range and store', () => {
     expect(h).toContain(`href="/finance?start=2026-10-01&amp;end=2026-10-31${locationId ? `&amp;location_id=${locationId}` : ''}"`);
+  });
+  it('Other income and its account panel show only for the rent business', () => {
+    expect(/other income/i.test(text(h))).toBe(_name === 'rent');
+    expect(text(h).includes('Other income by account')).toBe(_name === 'rent');
   });
 });
 

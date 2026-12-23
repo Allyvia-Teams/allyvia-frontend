@@ -52,6 +52,11 @@
         "status": "partial",
         "reason": "2 bank transactions ($750.00) not sorted yet"
       },
+      "other_income": {
+        "value": "0.00",
+        "status": "exact",
+        "reason": ""
+      },
       "net_profit": {
         "value": "396.05",
         "status": "partial",

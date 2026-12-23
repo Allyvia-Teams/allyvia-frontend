@@ -109,6 +109,16 @@ export const bankView = (label: string, f: Figure, currency: string, ctx?: ViewC
   fixHref: bankFixHref(f, ctx)
 });
 
+/** True when a 2dp string is not zero, read from the string itself. */
+export const nonZero = (v: string | null | undefined): v is string => !!v && /[1-9]/.test(v);
+
+/** True when a 2dp string is above zero, read from the string itself. */
+export const positive = (v: string | null | undefined): v is string => nonZero(v) && !v.startsWith('-');
+
+/** A figure the API sent with an amount that is not zero; a missing figure (older backend) is none. */
+export const hasAmount = (f: Figure | null | undefined): f is Figure & { value: string } =>
+  !!f && f.status !== 'unavailable' && nonZero(f.value);
+
 // -------------------------------- Tiles -------------------------------- //
 
 export interface Tile extends FigureView {
@@ -121,6 +131,13 @@ const marginText = (block: CurrencyBlock): string | null => {
   const m = block.gross_margin_pct;
   if (m.status === 'unavailable') return null;
   return m.value === null ? 'No margin without sales' : `${m.value}% margin`;
+};
+
+/** "Includes $3,325.00 other income" under net profit, which already contains it; the API's string, never computed. */
+const otherIncomeText = (block: CurrencyBlock): string | null => {
+  const o = block.other_income;
+  if (block.net_profit.value === null || !hasAmount(o)) return null;
+  return `Includes ${formatAmount(o.value, block.currency)} other income`;
 };
 
 /** The five tiles in their fixed order. */
@@ -136,7 +153,7 @@ export function tiles(block: CurrencyBlock, range?: Range, locationId?: string |
     tile('net_sales', 'Net sales', block.net_sales),
     tile('gross_profit', 'Gross profit', block.gross_profit, block.gross_profit.value !== null ? marginText(block) : null),
     tile('expenses', 'Expenses', block.operating_expenses),
-    tile('net_profit', 'Net profit', block.net_profit),
+    tile('net_profit', 'Net profit', block.net_profit, otherIncomeText(block)),
     tile('cash', 'Cash', block.cash.balance)
   ];
 }

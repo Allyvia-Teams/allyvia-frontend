@@ -18,7 +18,9 @@ import {
   bankView,
   cashCard,
   figureBadge,
+  hasAmount,
   NOT_AVAILABLE,
+  positive,
   tableDay,
   view,
   type AmountLine,
@@ -31,9 +33,6 @@ import {
 // Pure view functions for the Finance detail pages (docs/finance-tab-plan.md, Task 8). Same rule
 // as the snapshot: every amount is the API's own string, formatted for display and never
 // combined with another.
-
-/** True when a 2dp string is above zero, read from the string itself. */
-const positive = (v: string | null | undefined): v is string => !!v && !v.startsWith('-') && /[1-9]/.test(v);
 
 // -------------------------------- Sales -------------------------------- //
 
@@ -85,7 +84,8 @@ export function orderSearchParams(range: Range, locationId: string | null, page:
 
 // -------------------------------- Profit ------------------------------- //
 
-const STATEMENT: ProfitLineKey[] = ['net_sales', 'cogs', 'gross_profit', 'operating_expenses', 'net_profit'];
+/** Other income is on the statement only when the API sent an amount that is not zero (see `line`). */
+const STATEMENT: ProfitLineKey[] = ['net_sales', 'cogs', 'gross_profit', 'operating_expenses', 'other_income', 'net_profit'];
 /** "Also this period": figures from the same range that are not part of profit. */
 const ALSO: ProfitLineKey[] = ['sales_tax', 'inventory_bought', 'equipment'];
 
@@ -102,6 +102,8 @@ export function profitView(block: FinanceProfit['currencies'][number], ctx?: Vie
   const line = (key: ProfitLineKey): ProfitLine | null => {
     const l = block.lines.find((x) => x.key === key);
     if (!l) return null;
+    // A business with no other income (0.00, or an older backend's missing line) sees no row for it.
+    if (key === 'other_income' && !hasAmount(l)) return null;
     const f: Figure = { value: l.value, status: l.status, reason: l.reason };
     // Equipment is the capex bucket, so it takes the bucket map's name; the inventory figure keeps
     // its own title, because plain "Inventory" beside "Inventory at cost" would be ambiguous.
@@ -135,6 +137,11 @@ export function profitView(block: FinanceProfit['currencies'][number], ctx?: Vie
       label: bucketLabel(b.bucket, b.label),
       amount: formatAmount(b.amount, c),
       href: withRange(`/finance/expenses?bucket=${encodeURIComponent(b.bucket)}`, range, ctx?.locationId)
+    })),
+    /** What "Other income" is made of: account, how many invoices, amount. Empty when there is none. */
+    otherIncome: (block.other_income_by_account ?? []).map((r) => ({
+      label: `${r.account} · ${r.invoice_count} ${r.invoice_count === 1 ? 'invoice' : 'invoices'}`,
+      amount: formatAmount(r.amount, c)
     })),
     costNotes
   };

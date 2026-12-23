@@ -71,6 +71,13 @@
           "reason": ""
         },
         {
+          "key": "other_income",
+          "label": "Other income",
+          "value": "0.00",
+          "status": "exact",
+          "reason": ""
+        },
+        {
           "key": "net_profit",
           "label": "Net profit",
           "value": "396.05",
@@ -114,6 +121,7 @@
           "amount": "1100.37"
         }
       ],
+      "other_income_by_account": [],
       "cogs_quality": {
         "at_sale": "5830.62",
         "estimated": "0.00",

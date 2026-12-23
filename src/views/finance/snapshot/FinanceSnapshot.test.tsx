@@ -18,6 +18,7 @@ import qbSales from './fixtures/quickbooks-sales.json';
 import bankSales from './fixtures/bank-sales.json';
 import twoSales from './fixtures/two-currency-sales.json';
 import large from './fixtures/large-snapshot.json';
+import rent from './fixtures/rent-snapshot.json';
 import { tileValueFontSize } from './FigureTile';
 
 const RANGE = { start: '2026-10-01', end: '2026-10-31' };
@@ -25,6 +26,7 @@ const loaded = <T,>(data: unknown): Loadable<T> => ({ data: data as T, isLoading
 
 const VARIANTS: Record<string, { snapshot: unknown; sales: unknown }> = {
   quickbooks: { snapshot: quickbooks, sales: qbSales },
+  rent: { snapshot: rent, sales: qbSales },
   bank: { snapshot: bank, sales: bankSales },
   estimated: { snapshot: estimated, sales: qbSales },
   partial: { snapshot: partial, sales: bankSales },
@@ -150,6 +152,19 @@ describe('snapshot page: variant specifics', () => {
     expect(visible).toContain('Expenses are tracked for the whole business, not per store');
     expect(visible).toContain('Cash is tracked for the whole business, not per store');
     expect(visible).not.toMatch(/NaN|undefined|\bnull\b/);
+  });
+
+  it('the Net profit tile says how much other income it includes, only for a business with some', () => {
+    expect(text(render(loaded(rent), loaded(qbSales)))).toMatch(/Net profit \$3,721\.05 Includes \$3,325\.00 other income/i);
+    for (const none of [quickbooks, bank, estimated, partial, unavailable, twoCurrency])
+      expect(text(render(loaded(none), loaded(qbSales)))).not.toMatch(/other income/i);
+  });
+
+  it('a store view never mentions other income', () => {
+    const s = structuredClone(quickbooks) as FinanceSnapshot;
+    const exp = { value: null, status: 'unavailable' as const, reason: 'Expenses are tracked for the whole business, not per store' };
+    Object.assign(s.currencies[0], { operating_expenses: exp, net_profit: exp });
+    expect(text(render(loaded(s), loaded(qbSales)))).not.toMatch(/other income/i);
   });
 
   it('a QuickBooks and Xero conflict points to Settings', () => {

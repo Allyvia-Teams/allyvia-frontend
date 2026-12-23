@@ -15,6 +15,7 @@ import {
 import qbSales from './fixtures/quickbooks-sales.json';
 import qbProfit from './fixtures/quickbooks-profit.json';
 import gapProfit from './fixtures/quickbooks-gap-profit.json';
+import rentProfit from './fixtures/rent-profit.json';
 import qbExpenses from './fixtures/quickbooks-expenses.json';
 import bankExpenses from './fixtures/bank-expenses.json';
 import qbCash from './fixtures/quickbooks-cash.json';
@@ -120,6 +121,82 @@ describe('profitView', () => {
       "$830.62 of cost of goods is estimated from an item's cost after the sale",
       '2 sold lines ($120.00 of sales) have no cost recorded'
     ]);
+  });
+});
+
+describe('profitView: other income', () => {
+  const TODAY = [
+    ['Net sales', '$14,495.67'],
+    ['Cost of goods sold', '$5,830.62'],
+    ['Gross profit', '$8,665.05'],
+    ['Operating expenses', '$8,269.00'],
+    ['Net profit', '$396.05']
+  ];
+  const rent = as<FinanceProfit>(rentProfit).currencies[0];
+  const none = as<FinanceProfit>(qbProfit).currencies[0];
+  it('a rent business gets an "Other income" row between Operating expenses and Net profit, with the API label', () => {
+    expect(profitView(rent).statement.map((l) => [l.label, l.text])).toEqual([
+      ['Net sales', '$14,495.67'],
+      ['Cost of goods sold', '$5,830.62'],
+      ['Gross profit', '$8,665.05'],
+      ['Operating expenses', '$8,269.00'],
+      ['Other income', '$3,325.00'],
+      ['Net profit', '$3,721.05']
+    ]);
+    const relabelled = { ...rent, lines: rent.lines.map((l) => (l.key === 'other_income' ? { ...l, label: 'Rent and interest' } : l)) };
+    expect(profitView(relabelled).statement[4].label).toBe('Rent and interest');
+  });
+  it('lists other income by account: name, invoice count and amount', () => {
+    expect(profitView(rent).otherIncome).toEqual([{ label: 'Rent Income · 3 invoices', amount: '$3,325.00' }]);
+    const two = {
+      ...rent,
+      other_income_by_account: [
+        { account: 'Rent Income', invoice_count: 3, amount: '3325.00' },
+        { account: 'Interest Income', invoice_count: 1, amount: '12.40' }
+      ]
+    };
+    expect(profitView(two).otherIncome).toEqual([
+      { label: 'Rent Income · 3 invoices', amount: '$3,325.00' },
+      { label: 'Interest Income · 1 invoice', amount: '$12.40' }
+    ]);
+  });
+  it('a business with none sees the statement exactly as today, and no account rows', () => {
+    const v = profitView(none);
+    expect(none.lines.find((l) => l.key === 'other_income')?.value).toBe('0.00');
+    expect(v.statement.map((l) => [l.label, l.text])).toEqual(TODAY);
+    expect(v.otherIncome).toEqual([]);
+  });
+  it('an older backend (no other_income line, no other_income_by_account) means none', () => {
+    const { other_income_by_account: _dropped, ...rest } = none;
+    const old = { ...rest, lines: none.lines.filter((l) => l.key !== 'other_income') };
+    const v = profitView(old);
+    expect(v.statement.map((l) => [l.label, l.text])).toEqual(TODAY);
+    expect(v.otherIncome).toEqual([]);
+  });
+  it('an other income line with no value is not shown', () => {
+    const gone = {
+      ...rent,
+      lines: rent.lines.map((l) => (l.key === 'other_income' ? { ...l, value: null, status: 'unavailable' as const } : l))
+    };
+    expect(profitView(gone).statement.map((l) => l.key)).not.toContain('other_income');
+  });
+  it('a store view (other income 0.00, net profit unavailable) shows neither', () => {
+    const reason = 'Expenses are tracked for the whole business, not per store';
+    const store = {
+      ...none,
+      lines: none.lines.map((l) =>
+        ['operating_expenses', 'net_profit'].includes(l.key) ? { ...l, value: null, status: 'unavailable' as const, reason } : l
+      )
+    };
+    const v = profitView(store, { source: 'quickbooks', locationId: 'loc-1' });
+    expect(v.statement.map((l) => l.label)).toEqual([
+      'Net sales',
+      'Cost of goods sold',
+      'Gross profit',
+      'Operating expenses',
+      'Net profit'
+    ]);
+    expect(v.otherIncome).toEqual([]);
   });
 });
 

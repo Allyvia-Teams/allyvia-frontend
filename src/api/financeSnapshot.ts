@@ -75,6 +75,8 @@ export interface CurrencyBlock {
   sales_by_channel: ChannelRow[];
   cogs_quality: CogsQuality;
   operating_expenses: Figure;
+  /** Income that is not store sales (rent, interest); already inside net_profit. Absent from an older backend. */
+  other_income?: Figure;
   net_profit: Figure;
   inventory_bought: Figure;
   equipment: Figure;
@@ -141,6 +143,7 @@ export type ProfitLineKey =
   | 'gross_profit'
   | 'gross_margin_pct'
   | 'operating_expenses'
+  | 'other_income'
   | 'net_profit'
   | 'inventory_bought'
   | 'equipment';
@@ -149,6 +152,12 @@ export interface QuickBooksGap {
   gap: string;
   quickbooks_net_income: string;
   reasons: { label: 'POS sales not in QuickBooks' | 'Cost of goods sold instead of purchases' | 'Other'; amount: string }[];
+}
+
+export interface OtherIncomeRow {
+  account: string;
+  invoice_count: number;
+  amount: string;
 }
 
 export interface FinanceProfit {
@@ -161,6 +170,8 @@ export interface FinanceProfit {
     currency: string;
     lines: ({ key: ProfitLineKey; label: string } & Figure)[];
     operating_expenses_by_bucket: BucketRow[];
+    /** What the other_income line is made of; [] when there is none, absent from an older backend. */
+    other_income_by_account?: OtherIncomeRow[];
     cogs_quality: CogsQuality;
   }[];
 }

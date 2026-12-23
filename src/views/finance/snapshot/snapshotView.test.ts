@@ -29,6 +29,7 @@ import estimated from './fixtures/estimated-snapshot.json';
 import partial from './fixtures/partial-snapshot.json';
 import unavailable from './fixtures/unavailable-snapshot.json';
 import twoCurrency from './fixtures/two-currency-snapshot.json';
+import rent from './fixtures/rent-snapshot.json';
 import qbSales from './fixtures/quickbooks-sales.json';
 import twoSales from './fixtures/two-currency-sales.json';
 
@@ -111,6 +112,39 @@ describe('tiles', () => {
   });
   it('a single currency needs no heading', () => {
     expect(snapshotBlocks(snap(quickbooks)).map((b) => b.heading)).toEqual([null]);
+  });
+});
+
+describe('net profit tile: other income', () => {
+  const net = (b: CurrencyBlock, locationId?: string | null) => tiles(b, RANGE, locationId, 'quickbooks')[3];
+  it('a rent business reads how much other income net profit includes', () => {
+    expect(net(first(rent)).text).toBe('$3,721.05');
+    expect(net(first(rent)).secondary).toBe('Includes $3,325.00 other income');
+  });
+  it('a business with none has no line', () => {
+    expect(first(quickbooks).other_income).toEqual({ value: '0.00', status: 'exact', reason: '' });
+    expect(net(first(quickbooks)).secondary).toBeNull();
+  });
+  it('an older backend that sends no other_income figure has no line', () => {
+    const { other_income: _dropped, ...old } = first(rent);
+    expect(net(old).secondary).toBeNull();
+  });
+  it('an other income figure with no value has no line', () => {
+    const b: CurrencyBlock = { ...first(rent), other_income: { value: null, status: 'unavailable', reason: 'x' } };
+    expect(net(b).secondary).toBeNull();
+  });
+  it('unavailable net profit keeps its reason and never mentions other income', () => {
+    const reason = 'Expenses are tracked for the whole business, not per store';
+    const b: CurrencyBlock = { ...first(rent), net_profit: { value: null, status: 'unavailable', reason } };
+    expect(net(b, 'loc-1').secondary).toBe(reason);
+  });
+  it('a store view (other income 0.00, net profit unavailable) has no line', () => {
+    const reason = 'Expenses are tracked for the whole business, not per store';
+    const b: CurrencyBlock = { ...first(quickbooks), net_profit: { value: null, status: 'unavailable', reason } };
+    expect(net(b, 'loc-1').secondary).toBe(reason);
+  });
+  it('no other tile gains a line', () => {
+    expect(tiles(first(rent)).map((t) => t.secondary)).toEqual([null, '59.78% margin', null, 'Includes $3,325.00 other income', null]);
   });
 });
 
@@ -318,7 +352,7 @@ describe('rangeFromParams', () => {
 });
 
 describe('no arithmetic on money', () => {
-  const VARIANTS = { quickbooks, bank, estimated, partial, unavailable, twoCurrency };
+  const VARIANTS = { quickbooks, bank, estimated, partial, unavailable, twoCurrency, rent };
   // Walk every view value: it must be text (or null/boolean), never a number the browser made.
   const numbersIn = (value: unknown, path = ''): string[] => {
     if (typeof value === 'number') return [path];
